@@ -23,8 +23,11 @@ func (f *fakeStore) Append(context.Context, []domain.Span) error {
 	return nil
 }
 func (f *fakeStore) GetTrace(context.Context, string, string) ([]domain.Span, error) { return nil, nil }
-func (f *fakeStore) GetTracePage(context.Context, string, string, string, int) (tracestore.TracePage, error) {
+func (f *fakeStore) GetTracePage(context.Context, string, string, tracestore.TracePageOptions) (tracestore.TracePage, error) {
 	return tracestore.TracePage{}, nil
+}
+func (f *fakeStore) GetSpan(context.Context, string, string, string) (domain.Span, error) {
+	return domain.Span{}, nil
 }
 func (f *fakeStore) GetTraceSummary(context.Context, string, string) (domain.Summary, error) {
 	return domain.Summary{}, nil

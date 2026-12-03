@@ -28,7 +28,8 @@ type Server struct {
 	meta   *meta.Store
 	writer *ingest.Writer
 	traces interface {
-		GetTracePage(ctx context.Context, workspaceID, traceID, cursor string, limit int) (tracestore.TracePage, error)
+		GetTracePage(ctx context.Context, workspaceID, traceID string, opts tracestore.TracePageOptions) (tracestore.TracePage, error)
+		GetSpan(ctx context.Context, workspaceID, traceID, spanID string) (domain.Span, error)
 		GetTraceSummary(ctx context.Context, workspaceID, traceID string) (domain.Summary, error)
 		ListTraces(ctx context.Context, query domain.Query) (domain.Page, error)
 		Metrics(ctx context.Context, query domain.MetricsQuery) (domain.Metrics, error)
@@ -49,7 +50,8 @@ type loginAttempt struct {
 func (s *Server) MarkReady() { s.readyFlag.Store(true) }
 
 func NewServer(m *meta.Store, w *ingest.Writer, t interface {
-	GetTracePage(context.Context, string, string, string, int) (tracestore.TracePage, error)
+	GetTracePage(context.Context, string, string, tracestore.TracePageOptions) (tracestore.TracePage, error)
+	GetSpan(context.Context, string, string, string) (domain.Span, error)
 	GetTraceSummary(context.Context, string, string) (domain.Summary, error)
 	ListTraces(context.Context, domain.Query) (domain.Page, error)
 	Metrics(context.Context, domain.MetricsQuery) (domain.Metrics, error)
@@ -134,7 +136,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/workspaces/{workspaceID}/keys/{keyID}/revoke", s.revokeUserWorkspaceKey)
 	mux.HandleFunc("POST /api/v1/ingest", s.ingest)
 	mux.HandleFunc("POST /v1/loop/traces/ingest", s.cozeLoopIngest)
+	mux.HandleFunc("POST /v1/traces", s.otlpIngest)
+	mux.HandleFunc("POST /v1/loop/opentelemetry/v1/traces", s.otlpIngest)
 	mux.HandleFunc("POST /api/permission/oauth2/token", s.oauthToken)
+	mux.HandleFunc("GET /api/v1/traces/{traceID}/spans/{spanID}", s.getSpan)
 	mux.HandleFunc("GET /api/v1/traces/", s.getTrace)
 	mux.HandleFunc("GET /api/v1/traces", s.listTraces)
 	mux.HandleFunc("GET /api/v1/dashboard", s.dashboard)
@@ -319,8 +324,25 @@ func (s *Server) getTrace(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	page, err := s.traces.GetTracePage(r.Context(), workspaceID, traceID, r.URL.Query().Get("cursor"), limit)
+	withoutDetail := false
+	if raw := r.URL.Query().Get("without_detail"); raw != "" {
+		parsed, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			errorJSON(w, http.StatusBadRequest, "invalid_without_detail", "without_detail must be a boolean")
+			return
+		}
+		withoutDetail = parsed
+	}
+	page, err := s.traces.GetTracePage(r.Context(), workspaceID, traceID, tracestore.TracePageOptions{
+		Cursor:        r.URL.Query().Get("cursor"),
+		Limit:         limit,
+		WithoutDetail: withoutDetail,
+	})
 	if err != nil {
+		if errors.Is(err, tracestore.ErrInvalidCursor) {
+			errorJSON(w, http.StatusBadRequest, "invalid_cursor", "cursor is invalid")
+			return
+		}
 		s.logger.Error("get trace", "error", err)
 		errorJSON(w, http.StatusInternalServerError, "storage_error", "could not read trace")
 		return
@@ -346,6 +368,35 @@ func (s *Server) getTrace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (s *Server) getSpan(w http.ResponseWriter, r *http.Request) {
+	key, err := s.authenticate(r)
+	if err != nil {
+		errorJSON(w, http.StatusUnauthorized, "invalid_api_key", "invalid API key")
+		return
+	}
+	workspaceID, ok := s.workspaceForRequest(w, r, key)
+	if !ok {
+		return
+	}
+	traceID := r.PathValue("traceID")
+	spanID := r.PathValue("spanID")
+	if traceID == "" || spanID == "" {
+		errorJSON(w, http.StatusBadRequest, "invalid_span_id", "trace id and span id are required")
+		return
+	}
+	span, err := s.traces.GetSpan(r.Context(), workspaceID, traceID, spanID)
+	if err != nil {
+		if errors.Is(err, tracestore.ErrNotFound) {
+			errorJSON(w, http.StatusNotFound, "span_not_found", "span was not found")
+			return
+		}
+		s.logger.Error("get span", "error", err)
+		errorJSON(w, http.StatusInternalServerError, "storage_error", "could not read span")
+		return
+	}
+	writeJSON(w, http.StatusOK, span)
+}
+
 func (s *Server) listTraces(w http.ResponseWriter, r *http.Request) {
 	key, err := s.authenticate(r)
 	if err != nil {
@@ -356,7 +407,7 @@ func (s *Server) listTraces(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := domain.Query{WorkspaceID: workspaceID, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"), Name: r.URL.Query().Get("name"), TraceID: r.URL.Query().Get("trace_id"), Cursor: r.URL.Query().Get("cursor")}
+	q := domain.Query{WorkspaceID: workspaceID, Status: r.URL.Query().Get("status"), Kind: r.URL.Query().Get("kind"), Name: r.URL.Query().Get("name"), TraceID: r.URL.Query().Get("trace_id"), LogID: r.URL.Query().Get("log_id"), Cursor: r.URL.Query().Get("cursor")}
 	for name, target := range map[string]**time.Time{"start_time": &q.StartTime, "end_time": &q.EndTime} {
 		if raw := r.URL.Query().Get(name); raw != "" {
 			parsed, parseErr := time.Parse(time.RFC3339, raw)
@@ -396,6 +447,10 @@ func (s *Server) listTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := s.traces.ListTraces(r.Context(), q)
 	if err != nil {
+		if errors.Is(err, tracestore.ErrInvalidCursor) {
+			errorJSON(w, http.StatusBadRequest, "invalid_cursor", "cursor is invalid")
+			return
+		}
 		errorJSON(w, http.StatusBadRequest, "invalid_query", err.Error())
 		return
 	}

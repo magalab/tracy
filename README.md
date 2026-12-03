@@ -55,7 +55,7 @@ curl http://localhost:8080/api/v1/traces/trace-1 \
   -H 'Authorization: Bearer <WORKSPACE_API_KEY>'
 ```
 
-查询 Trace 列表（支持 `status`、`kind`、`name`、`trace_id`、`start_time`、`end_time`、`min_duration_ms`、`max_duration_ms`、`min_tokens`、`max_tokens`、`limit` 和不透明 `cursor`）：
+查询 Trace 列表（支持 `status`、`kind`、`name`、`trace_id`、`log_id`、`start_time`、`end_time`、`min_duration_ms`、`max_duration_ms`、`min_tokens`、`max_tokens`、`limit` 和不透明 `cursor`）：
 
 ```bash
 curl 'http://localhost:8080/api/v1/traces?limit=20&status=ok' \
@@ -86,8 +86,9 @@ curl -X POST http://localhost:8080/api/v1/oauth/apps \
 - `GET /healthz` 和 `GET /readyz` 返回 200。
 - `POST /api/v1/ingest` 接受 `{ "spans": [...] }`，成功返回 `202`，表示数据已进入内存队列。
 - `POST /v1/loop/traces/ingest` 接受官方 CozeLoop Go SDK 的 `{ "spans": [...] }` payload，成功返回 `{"code":0,"msg":""}`。
+- `POST /v1/traces` 和 `POST /v1/loop/opentelemetry/v1/traces` 接受标准 OpenTelemetry OTLP/HTTP（`application/x-protobuf` 和 `application/json`，支持 `Content-Encoding: gzip`），复用 `Authorization: Bearer <token>` 认证并可选校验 `cozeloop-workspace-id` / `X-Tracy-Workspace-ID`；自动提取常见 `gen_ai.*` / OpenInference / `cozeloop.*` LLM 语义属性。
 - `POST /api/v1/auth/logout` 撤销当前 Web Session；API 未匹配路径返回 JSON 404/405，不会回退到 SPA。
-- `GET /api/v1/traces` 返回当前 Workspace 的 Trace 列表；`GET /api/v1/traces/{trace_id}` 返回单个 Trace。
+- `GET /api/v1/traces` 返回当前 Workspace 的 Trace 列表（支持 `log_id` 等过滤）；`GET /api/v1/traces/{trace_id}` 返回单个 Trace（支持 `without_detail=true` 省略 `input`/`output`/`attributes` 大字段）；`GET /api/v1/traces/{trace_id}/spans/{span_id}` 返回单个 Span 的完整详情。
 - Trace 详情响应包含整条 Trace 的 `start_time`、`end_time` 和 `span_count`，同时通过 `spans` 返回当前分页；Web Trace Explorer 支持树视图和时间线视图。
 - `GET /api/v1/dashboard` 返回当前 Workspace 的请求量、错误率、Token 汇总、延迟分位数和按 span kind 的用量分布。
 - `POST /api/permission/oauth2/token` 支持 CozeLoop JWT bearer grant；Workspace Owner 可通过 `POST/GET /api/v1/oauth/apps` 管理当前 Workspace 的 OAuth App。

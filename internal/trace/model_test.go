@@ -22,6 +22,11 @@ func TestValidatePayloadLimits(t *testing.T) {
 		t.Fatalf("attributes error=%v", err)
 	}
 	span = validSpan()
+	span.LogID = strings.Repeat("x", MaxSpanIDBytes+1)
+	if err := span.Validate(); err != ErrPayloadTooLarge {
+		t.Fatalf("log_id error=%v", err)
+	}
+	span = validSpan()
 	span.StartTime = time.Time{}
 	if err := span.Validate(); err == nil {
 		t.Fatal("expected missing start time error")

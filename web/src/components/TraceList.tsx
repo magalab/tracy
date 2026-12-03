@@ -14,6 +14,7 @@ type TraceListProps = {
   traces: TraceSummary[];
   selectedID: string;
   filter: string;
+  logIDFilter: string;
   statusFilter: string;
   kindFilter: string;
   startDate: string;
@@ -23,6 +24,7 @@ type TraceListProps = {
   error: string;
   cursor?: string;
   onFilterChange: (value: string) => void;
+  onLogIDChange: (value: string) => void;
   onStatusChange: (value: string) => void;
   onKindChange: (value: string) => void;
   onStartDateChange: (value: string) => void;
@@ -59,6 +61,7 @@ export function TraceList({
   traces,
   selectedID,
   filter,
+  logIDFilter,
   statusFilter,
   kindFilter,
   startDate,
@@ -68,6 +71,7 @@ export function TraceList({
   error,
   cursor,
   onFilterChange,
+  onLogIDChange,
   onStatusChange,
   onKindChange,
   onStartDateChange,
@@ -83,7 +87,7 @@ export function TraceList({
   );
   const columns = [
     {
-      title: "TraceID",
+      title: "Trace ID",
       dataIndex: "trace_id",
       key: "trace_id",
       width: "34%",
@@ -148,9 +152,19 @@ export function TraceList({
           aria-label={t("filterByTraceID")}
           className="trace-filter-search"
           prefix={<IconSearch />}
+          showClear
           value={filter}
           onChange={onFilterChange}
           placeholder={t("searchTraceID")}
+        />
+        <Input
+          aria-label={t("filterByLogID")}
+          className="trace-filter-search"
+          prefix={<span className="filter-prefix-tag">{t("logID")}</span>}
+          showClear
+          value={logIDFilter}
+          onChange={onLogIDChange}
+          placeholder={t("searchLogID")}
         />
         <DatePicker
           aria-label={t("startDate")}
@@ -193,9 +207,11 @@ export function TraceList({
       </div>
       <div className="list-caption">
         <span>
-          {visibleItems.length} {t("tracesInView")}
+          {visibleItems.length} {visibleItems.length === 1 ? t("traceInView") : t("tracesInView")}
         </span>
-        <span>{statusFilter || kindFilter ? t("filteredResults") : t("newestFirst")}</span>
+        <span>
+          {logIDFilter || statusFilter || kindFilter ? t("filteredResults") : t("newestFirst")}
+        </span>
       </div>
       {error && (
         <div className="error" role="alert">

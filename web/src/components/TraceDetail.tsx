@@ -17,6 +17,8 @@ import "../styles/trace-detail-waterfall.css";
 type TraceDetailProps = {
   selectedID: string;
   selected: Span[];
+  spanDetailsByID: Record<string, Span>;
+  spanDetailLoadingID: string;
   details: {
     start_time: string;
     end_time: string;
@@ -24,6 +26,7 @@ type TraceDetailProps = {
   } | null;
   hasMore: boolean;
   loadingMore: boolean;
+  onInspectSpan: (spanID: string, force?: boolean) => void;
   onLoadMore: () => void;
   onBack: () => void;
 };
@@ -192,15 +195,34 @@ function findSystemRuntime(value: unknown): unknown {
   return undefined;
 }
 
+function formatCompactTokens(total: number) {
+  if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(1)}M`;
+  if (total >= 1_000) return `${(total / 1_000).toFixed(1)}k`;
+  return String(total);
+}
+
+function extractStringAttr(attrs: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = attrs[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return "";
+}
+
 function SpanTree({
   spans,
   selectedSpanID,
+  collapsedIDs,
+  onToggleCollapse,
   onSelect,
 }: {
   spans: Span[];
   selectedSpanID: string;
+  collapsedIDs: Set<string>;
+  onToggleCollapse: (id: string) => void;
   onSelect: (id: string) => void;
 }) {
+  const { t } = usePreferences();
   const spanIDs = new Set(spans.map((span) => span.span_id));
   const children = new Map<string, Span[]>();
   const roots: Span[] = [];
@@ -217,33 +239,57 @@ function SpanTree({
 
   function renderSpan(span: Span, depth: number, isLast: boolean): React.ReactNode {
     const childSpans = children.get(span.span_id) ?? [];
+    const hasChildren = childSpans.length > 0;
+    const isCollapsed = hasChildren && collapsedIDs.has(span.span_id);
     const kind = span.kind || "custom";
+    const totalTokens = (span.input_tokens ?? 0) + (span.output_tokens ?? 0);
     return (
       <div
-        className={`span-tree-node ${depth > 0 ? "nested-node" : "root-node"} ${childSpans.length ? "has-children" : ""} ${isLast ? "last-node" : ""}`}
+        className={`span-tree-node ${depth > 0 ? "nested-node" : "root-node"} ${hasChildren ? "has-children" : ""} ${isLast ? "last-node" : ""}`}
         key={span.span_id}
         style={{ "--tree-depth": depth } as CSSProperties}
       >
-        <button
-          aria-label={span.name}
-          className={`span-card ${selectedSpanID === span.span_id ? "active" : ""}`}
-          onClick={() => onSelect(span.span_id)}
-          title={`${span.span_id} · ${new Date(span.start_time).toLocaleTimeString()}`}
-          type="button"
-          tabIndex={0}
-        >
-          <div className="span-line">
-            <span className={`span-kind-icon ${kind.toLowerCase()}`} aria-hidden="true">
-              {kindGlyph(kind)}
-            </span>
-            <strong>{span.name}</strong>
-            <span className="kind">{kind}</span>
-            <span className="duration">{formatDuration(span.duration)}</span>
-          </div>
-        </button>
-        {childSpans.map((child, index) =>
-          renderSpan(child, depth + 1, index === childSpans.length - 1),
-        )}
+        <div className="span-row">
+          {hasChildren ? (
+            <button
+              aria-label={isCollapsed ? t("expandNode") : t("collapseNode")}
+              aria-expanded={!isCollapsed}
+              className="span-toggle"
+              onClick={() => onToggleCollapse(span.span_id)}
+              type="button"
+            >
+              {isCollapsed ? "▸" : "▾"}
+            </button>
+          ) : (
+            <span className="span-toggle-spacer" aria-hidden="true" />
+          )}
+          <button
+            aria-label={span.name}
+            className={`span-card ${selectedSpanID === span.span_id ? "active" : ""} ${span.status === "error" ? "is-error" : ""}`}
+            onClick={() => onSelect(span.span_id)}
+            title={`${span.name} · ${formatDuration(span.duration)}${totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ""}`}
+            type="button"
+            tabIndex={0}
+          >
+            <div className="span-line">
+              <span className={`span-kind-icon ${kind.toLowerCase()}`} aria-hidden="true">
+                {kindGlyph(kind)}
+              </span>
+              <strong>{span.name}</strong>
+              <span className="kind">{kind}</span>
+              <span className="span-meta-right">
+                {totalTokens > 0 && (
+                  <span className="span-tokens">{formatCompactTokens(totalTokens)}</span>
+                )}
+                <span className="duration">{formatDuration(span.duration)}</span>
+              </span>
+            </div>
+          </button>
+        </div>
+        {!isCollapsed &&
+          childSpans.map((child, index) =>
+            renderSpan(child, depth + 1, index === childSpans.length - 1),
+          )}
       </div>
     );
   }
@@ -258,9 +304,12 @@ function SpanTree({
 export function TraceDetail({
   selectedID,
   selected,
+  spanDetailsByID,
+  spanDetailLoadingID,
   details,
   hasMore,
   loadingMore,
+  onInspectSpan,
   onLoadMore,
   onBack,
 }: TraceDetailProps) {
@@ -271,14 +320,41 @@ export function TraceDetail({
   const [expandedPayload, setExpandedPayload] = useState<"input" | "output" | null>(null);
   const [jsonMode, setJsonMode] = useState(true);
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const [collapsedIDs, setCollapsedIDs] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     setInspectorOpen(false);
+    setSelectedSpanID("");
+    setCollapsedIDs(new Set());
   }, [selectedID]);
+
+  function toggleCollapse(id: string) {
+    setCollapsedIDs((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!selectedSpanID && selected[0]) setSelectedSpanID(selected[0].span_id);
   }, [selected, selectedSpanID]);
+
+  const baseActiveSpan = selected.find((span) => span.span_id === selectedSpanID) ?? selected[0];
+  const activeSpanID = baseActiveSpan?.span_id ?? "";
+  const activeSpan = baseActiveSpan
+    ? (spanDetailsByID[baseActiveSpan.span_id] ?? baseActiveSpan)
+    : undefined;
+  const loadingActiveSpanDetail = Boolean(
+    activeSpanID && spanDetailLoadingID === activeSpanID && !spanDetailsByID[activeSpanID],
+  );
+
+  useEffect(() => {
+    if ((view === "tree" || inspectorOpen) && activeSpanID && !spanDetailsByID[activeSpanID]) {
+      onInspectSpan(activeSpanID);
+    }
+  }, [activeSpanID, inspectorOpen, onInspectSpan, spanDetailsByID, view]);
 
   if (!selectedID) {
     return (
@@ -292,7 +368,6 @@ export function TraceDetail({
     );
   }
 
-  const activeSpan = selected.find((span) => span.span_id === selectedSpanID) ?? selected[0];
   const traceDuration = details
     ? new Date(details.end_time).getTime() - new Date(details.start_time).getTime()
     : selected.reduce((max, span) => Math.max(max, span.duration / 1_000_000), 0);
@@ -304,12 +379,24 @@ export function TraceDetail({
       ? (parsedMetadata as Record<string, unknown>)
       : {};
   const { runtime: nestedRuntime, ...metadataWithoutRuntime } = nestedMetadata;
-  const metadataText = formatJSON(
-    stripSystemRuntime(rawMetadata === undefined ? attributeMetadata : metadataWithoutRuntime),
-  );
-  const runtimeText = formatJSON(rootRuntime ?? nestedRuntime ?? findSystemRuntime(parsedMetadata));
-  const inputText = jsonMode ? formatPayload(activeSpan?.input) : activeSpan?.input || "—";
-  const outputText = jsonMode ? formatPayload(activeSpan?.output) : activeSpan?.output || "—";
+  const metadataText = loadingActiveSpanDetail
+    ? t("loadingSpanDetail")
+    : formatJSON(
+        stripSystemRuntime(rawMetadata === undefined ? attributeMetadata : metadataWithoutRuntime),
+      );
+  const runtimeText = loadingActiveSpanDetail
+    ? t("loadingSpanDetail")
+    : formatJSON(rootRuntime ?? nestedRuntime ?? findSystemRuntime(parsedMetadata));
+  const inputText = loadingActiveSpanDetail
+    ? t("loadingSpanDetail")
+    : jsonMode
+      ? formatPayload(activeSpan?.input)
+      : activeSpan?.input || "—";
+  const outputText = loadingActiveSpanDetail
+    ? t("loadingSpanDetail")
+    : jsonMode
+      ? formatPayload(activeSpan?.output)
+      : activeSpan?.output || "—";
   const expandedInputText = formatPayload(activeSpan?.input);
   const expandedOutputText = formatPayload(activeSpan?.output);
 
@@ -320,6 +407,7 @@ export function TraceDetail({
     }
     setSelectedSpanID(id);
     setInspectorOpen(true);
+    onInspectSpan(id, true);
   }
 
   async function copyValue(target: string, value: string) {
@@ -337,14 +425,82 @@ export function TraceDetail({
   }
 
   function renderFactsPanel() {
+    const inputTokens = activeSpan?.input_tokens ?? 0;
+    const outputTokens = activeSpan?.output_tokens ?? 0;
+    const totalTokens = inputTokens + outputTokens;
+    const modelName = extractStringAttr(
+      attributes,
+      "llm.model_name",
+      "gen_ai.request.model",
+      "gen_ai.response.model",
+      "model",
+    );
+    const serviceName = extractStringAttr(attributes, "service.name");
     return (
       <div className="detail-facts-panel">
         <h3>{t("facts")}</h3>
         {renderFactBadges()}
+        {totalTokens > 0 && (
+          <div className="detail-fact-row">
+            <span>{t("tokens")}</span>
+            <b>{totalTokens.toLocaleString()}</b>
+            <span className="detail-fact-sub">
+              {inputTokens.toLocaleString()} in · {outputTokens.toLocaleString()} out
+            </span>
+          </div>
+        )}
+        {modelName && (
+          <div className="detail-fact-row">
+            <span>{t("model")}</span>
+            <b className="mono" title={modelName}>
+              {modelName}
+            </b>
+          </div>
+        )}
+        {serviceName && (
+          <div className="detail-fact-row">
+            <span>{t("service")}</span>
+            <b title={serviceName}>{serviceName}</b>
+          </div>
+        )}
         <div className="detail-fact-row">
           <span>{t("spanID")}</span>
-          <b title={activeSpan?.span_id}>{activeSpan?.span_id || "—"}</b>
+          <div className="detail-fact-value-row">
+            <b className="mono" title={activeSpan?.span_id}>
+              {activeSpan?.span_id || "—"}
+            </b>
+            {activeSpan?.span_id && (
+              <button
+                aria-label={t("copy")}
+                className={`detail-inline-copy ${copiedTarget === "span-id" ? "copied" : ""}`}
+                onClick={() => void copyValue("span-id", activeSpan.span_id)}
+                title={copiedTarget === "span-id" ? t("copied") : t("copy")}
+                type="button"
+              >
+                {copiedTarget === "span-id" ? <IconTick size="small" /> : <IconCopy size="small" />}
+              </button>
+            )}
+          </div>
         </div>
+        {activeSpan?.log_id && (
+          <div className="detail-fact-row">
+            <span>{t("logID")}</span>
+            <div className="detail-fact-value-row">
+              <b className="mono" title={activeSpan.log_id}>
+                {activeSpan.log_id}
+              </b>
+              <button
+                aria-label={t("copy")}
+                className={`detail-inline-copy ${copiedTarget === "log-id" ? "copied" : ""}`}
+                onClick={() => void copyValue("log-id", activeSpan.log_id ?? "")}
+                title={copiedTarget === "log-id" ? t("copied") : t("copy")}
+                type="button"
+              >
+                {copiedTarget === "log-id" ? <IconTick size="small" /> : <IconCopy size="small" />}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="detail-fact-row">
           <span>{t("startTime")}</span>
           <b>{activeSpan ? new Date(activeSpan.start_time).toLocaleString() : "—"}</b>
@@ -382,7 +538,18 @@ export function TraceDetail({
           theme="borderless"
           type="tertiary"
         />
-        <strong>{selectedID}</strong>
+        <div className="trace-detail-id-group">
+          <strong title={selectedID}>{selectedID}</strong>
+          <button
+            aria-label={t("copy")}
+            className={`detail-inline-copy ${copiedTarget === "trace-id" ? "copied" : ""}`}
+            onClick={() => void copyValue("trace-id", selectedID)}
+            title={copiedTarget === "trace-id" ? t("copied") : t("copy")}
+            type="button"
+          >
+            {copiedTarget === "trace-id" ? <IconTick size="small" /> : <IconCopy size="small" />}
+          </button>
+        </div>
         <span
           className={`status-badge ${selected.some((span) => span.status === "error") ? "error" : "ok"}`}
         >
@@ -395,36 +562,42 @@ export function TraceDetail({
       </div>
       <div className={`detail-workbench ${view}-mode ${inspectorOpen ? "inspector-open" : ""}`}>
         <div className="detail-tree-column">
-          <div className="detail-view-switch">
-            <button
-              className={view === "tree" ? "active" : ""}
-              onClick={() => setView("tree")}
-              type="button"
-            >
-              {t("treeView")}
-            </button>
-            <button
-              className={view === "waterfall" ? "active" : ""}
-              onClick={() => setView("waterfall")}
-              type="button"
-            >
-              {t("waterfallView")}
-            </button>
+          <div className="detail-tree-header">
+            <div className="detail-view-switch">
+              <button
+                className={view === "tree" ? "active" : ""}
+                onClick={() => setView("tree")}
+                type="button"
+              >
+                {t("treeView")}
+              </button>
+              <button
+                className={view === "waterfall" ? "active" : ""}
+                onClick={() => setView("waterfall")}
+                type="button"
+              >
+                {t("waterfallView")}
+              </button>
+            </div>
           </div>
-          {view === "tree" ? (
-            <SpanTree
-              spans={selected}
-              selectedSpanID={activeSpan?.span_id ?? ""}
-              onSelect={selectSpan}
-            />
-          ) : (
-            <Waterfall
-              spans={selected}
-              details={details}
-              selectedSpanID={activeSpan?.span_id ?? ""}
-              onSelect={selectSpan}
-            />
-          )}
+          <div className="detail-tree-scroll">
+            {view === "tree" ? (
+              <SpanTree
+                spans={selected}
+                selectedSpanID={activeSpan?.span_id ?? ""}
+                collapsedIDs={collapsedIDs}
+                onToggleCollapse={toggleCollapse}
+                onSelect={selectSpan}
+              />
+            ) : (
+              <Waterfall
+                spans={selected}
+                details={details}
+                selectedSpanID={activeSpan?.span_id ?? ""}
+                onSelect={selectSpan}
+              />
+            )}
+          </div>
         </div>
         <aside className="detail-inspector" aria-label={t("spanDetails")}>
           <Button

@@ -22,6 +22,7 @@ type Span struct {
 	TraceID       string         `json:"trace_id"`
 	SpanID        string         `json:"span_id"`
 	ParentSpanID  string         `json:"parent_span_id,omitempty"`
+	LogID         string         `json:"log_id,omitempty"`
 	Name          string         `json:"name"`
 	Kind          string         `json:"kind"`
 	StartTime     time.Time      `json:"start_time"`
@@ -40,7 +41,7 @@ func (s Span) Validate() error {
 	if s.WorkspaceID == "" || s.TraceID == "" || s.SpanID == "" || s.Name == "" {
 		return errors.New("workspace_id, trace_id, span_id and name are required")
 	}
-	if len(s.TraceID) > MaxSpanIDBytes || len(s.SpanID) > MaxSpanIDBytes || len(s.ParentSpanID) > MaxSpanIDBytes || len(s.Name) > MaxNameBytes {
+	if len(s.TraceID) > MaxSpanIDBytes || len(s.SpanID) > MaxSpanIDBytes || len(s.ParentSpanID) > MaxSpanIDBytes || len(s.LogID) > MaxSpanIDBytes || len(s.Name) > MaxNameBytes {
 		return ErrPayloadTooLarge
 	}
 	if s.StartTime.IsZero() || s.Duration < 0 || s.Duration > 24*time.Hour {
@@ -68,12 +69,12 @@ func (s Span) Validate() error {
 }
 
 type Query struct {
-	WorkspaceID, TraceID, Status, Kind, Name string
-	StartTime, EndTime                       *time.Time
-	MinDuration, MaxDuration                 time.Duration
-	MinTokens, MaxTokens                     int64
-	Limit                                    int
-	Cursor                                   string
+	WorkspaceID, TraceID, LogID, Status, Kind, Name string
+	StartTime, EndTime                              *time.Time
+	MinDuration, MaxDuration                        time.Duration
+	MinTokens, MaxTokens                            int64
+	Limit                                           int
+	Cursor                                          string
 }
 
 type Summary struct {

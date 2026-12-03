@@ -19,6 +19,7 @@ duration_micros   → duration
 span_name         → name
 span_type         → kind
 parent_id         → parent_span_id
+log_id            → log_id (并保留 attributes["cozeloop.log_id"])
 tags_*            → attributes
 workspace_id      → compatibility metadata
 ```
@@ -27,6 +28,17 @@ workspace_id      → compatibility metadata
 
 ```json
 {"code":0,"msg":""}
+```
+
+此外，Tracy 也提供 OpenTelemetry OTLP/HTTP 兼容接入（位于 `compat/otlp`），同时挂载标准路径与 CozeLoop OTel 路径：
+
+```text
+POST /v1/traces
+POST /v1/loop/opentelemetry/v1/traces
+Authorization: Bearer <api-token>
+cozeloop-workspace-id: <workspace-id>   # 可选；提供时必须与 API Key 绑定的 Workspace 一致
+Content-Type: application/x-protobuf | application/json
+Content-Encoding: gzip                  # 可选
 ```
 
 协议来源：

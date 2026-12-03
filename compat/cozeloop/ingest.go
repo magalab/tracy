@@ -81,7 +81,7 @@ func (d UploadSpanData) Map(workspaceID string, receivedAt time.Time) ([]domain.
 			status = "error"
 			attrs["cozeloop.status_code"] = item.StatusCode
 		}
-		result = append(result, domain.Span{WorkspaceID: workspaceID, TraceID: item.TraceID, SpanID: item.SpanID, ParentSpanID: item.ParentID, Name: item.SpanName, Kind: item.SpanType, StartTime: time.UnixMicro(item.StartedATMicros).UTC(), ReceivedAt: receivedAt.UTC(), Duration: time.Duration(item.DurationMicros) * time.Microsecond, Status: status, Input: item.Input, Output: item.Output, Attributes: attrs})
+		result = append(result, domain.Span{WorkspaceID: workspaceID, TraceID: item.TraceID, SpanID: item.SpanID, ParentSpanID: item.ParentID, LogID: item.LogID, Name: item.SpanName, Kind: item.SpanType, StartTime: time.UnixMicro(item.StartedATMicros).UTC(), ReceivedAt: receivedAt.UTC(), Duration: time.Duration(item.DurationMicros) * time.Microsecond, Status: status, Input: item.Input, Output: item.Output, Attributes: attrs})
 	}
 	return result, nil
 }

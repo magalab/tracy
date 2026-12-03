@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -43,13 +44,25 @@ func TestHandlerServesEmbeddedAssetsWithoutSPAFallback(t *testing.T) {
 	if contentType := asset.Header().Get("Content-Type"); !strings.Contains(contentType, "javascript") {
 		t.Fatalf("asset content type = %q, want JavaScript", contentType)
 	}
-	if underscoredScript == "" {
-		t.Fatal("embedded assets do not contain an underscore-prefixed JavaScript chunk")
+	diskEntries, err := os.ReadDir("dist/assets")
+	if err != nil {
+		t.Fatal(err)
 	}
-	underscored := httptest.NewRecorder()
-	handler.ServeHTTP(underscored, httptest.NewRequest(http.MethodGet, "/assets/"+underscoredScript, nil))
-	if underscored.Code != http.StatusOK {
-		t.Fatalf("underscore-prefixed asset status = %d, want %d", underscored.Code, http.StatusOK)
+	embeddedNames := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		embeddedNames[entry.Name()] = struct{}{}
+	}
+	for _, entry := range diskEntries {
+		if _, ok := embeddedNames[entry.Name()]; !ok {
+			t.Fatalf("disk asset %q is missing from embedded FS (check //go:embed all:dist)", entry.Name())
+		}
+	}
+	if underscoredScript != "" {
+		underscored := httptest.NewRecorder()
+		handler.ServeHTTP(underscored, httptest.NewRequest(http.MethodGet, "/assets/"+underscoredScript, nil))
+		if underscored.Code != http.StatusOK {
+			t.Fatalf("underscore-prefixed asset status = %d, want %d", underscored.Code, http.StatusOK)
+		}
 	}
 
 	missing := httptest.NewRecorder()

@@ -33,7 +33,7 @@ import {
   switchWorkspace,
   APIError,
 } from "./api/client";
-import { useTraceExplorer } from "./hooks/useTraceExplorer";
+import { useTraceExplorer, type MetricsRange } from "./hooks/useTraceExplorer";
 import { PreferencesProvider, usePreferences } from "./i18n";
 import type { User, Workspace } from "./types";
 import "./styles/base.css";
@@ -62,19 +62,30 @@ function App() {
   const [workspacesReady, setWorkspacesReady] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
   const [filter, setFilter] = useState("");
+  const [logIDFilter, setLogIDFilter] = useState("");
+  const [debouncedLogID, setDebouncedLogID] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [kindFilter, setKindFilter] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activePage, setActivePage] = useState<"overview" | "traces" | "keys">("traces");
+  const [metricsRange, setMetricsRange] = useState<MetricsRange>("24h");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedLogID(logIDFilter), 250);
+    return () => window.clearTimeout(timer);
+  }, [logIDFilter]);
+
   const explorer = useTraceExplorer(
     token,
     activeWorkspaceID,
+    debouncedLogID,
     statusFilter,
     kindFilter,
     startDate ? new Date(startDate.replace(" ", "T")).toISOString() : "",
     endDate ? new Date(endDate.replace(" ", "T")).toISOString() : "",
+    metricsRange,
   );
 
   function clearAuth() {
@@ -169,6 +180,8 @@ function App() {
 
   function clearFilters() {
     setFilter("");
+    setLogIDFilter("");
+    setDebouncedLogID("");
     setStatusFilter("");
     setKindFilter("");
     setStartDate("");
@@ -262,9 +275,30 @@ function App() {
               ) : activePage === "overview" ? (
                 <section className="overview-page">
                   <div className="overview-page-heading">
-                    <span className="eyebrow">{t("operations")}</span>
-                    <h2>{t("traceHealth")}</h2>
-                    <p>{t("inspectHealth")}</p>
+                    <div>
+                      <span className="eyebrow">
+                        {metricsRange === "1h"
+                          ? t("operationsLast1h")
+                          : metricsRange === "7d"
+                            ? t("operationsLast7d")
+                            : t("operations")}
+                      </span>
+                      <h2>{t("traceHealth")}</h2>
+                      <p>{t("inspectHealth")}</p>
+                    </div>
+                    <div className="range-switcher">
+                      {(["1h", "24h", "7d"] as const).map((range) => (
+                        <button
+                          key={range}
+                          type="button"
+                          aria-pressed={metricsRange === range}
+                          className={metricsRange === range ? "active" : ""}
+                          onClick={() => setMetricsRange(range)}
+                        >
+                          {range.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   {explorer.metrics && <MetricsOverview metrics={explorer.metrics} />}
                 </section>
@@ -274,6 +308,7 @@ function App() {
                     traces={explorer.page.items}
                     selectedID={explorer.selectedID}
                     filter={filter}
+                    logIDFilter={logIDFilter}
                     statusFilter={statusFilter}
                     kindFilter={kindFilter}
                     startDate={startDate}
@@ -283,6 +318,7 @@ function App() {
                     error={explorer.error}
                     cursor={explorer.cursor}
                     onFilterChange={setFilter}
+                    onLogIDChange={setLogIDFilter}
                     onStatusChange={setStatusFilter}
                     onKindChange={setKindFilter}
                     onStartDateChange={setStartDate}
@@ -307,9 +343,12 @@ function App() {
                         <TraceDetail
                           selectedID={explorer.selectedID}
                           selected={explorer.selected}
+                          spanDetailsByID={explorer.spanDetailsByID}
+                          spanDetailLoadingID={explorer.spanDetailLoadingID}
                           details={explorer.selectedDetails}
                           hasMore={Boolean(explorer.selectedNextCursor)}
                           loadingMore={explorer.traceLoading}
+                          onInspectSpan={explorer.loadSpanDetail}
                           onLoadMore={() => void explorer.loadMoreTrace()}
                           onBack={explorer.clearSelection}
                         />

@@ -14,6 +14,7 @@ export type Span = {
   trace_id: string;
   span_id: string;
   parent_span_id?: string;
+  log_id?: string;
   name: string;
   kind: string;
   start_time: string;
@@ -44,9 +45,17 @@ export type DashboardMetrics = {
   error_rate: number;
   input_tokens: number;
   output_tokens: number;
+  avg_latency_ms: number;
+  p50_latency_ms: number;
   p95_latency_ms: number;
+  p99_latency_ms: number;
   latency_sampled?: boolean;
-  usage_breakdown?: { key: string; span_count: number }[];
+  usage_breakdown?: {
+    key: string;
+    span_count: number;
+    input_tokens: number;
+    output_tokens: number;
+  }[];
 };
 
 export type Workspace = {

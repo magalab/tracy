@@ -83,7 +83,7 @@ export function AppSidebar({
         ))}
       </nav>
       <div className="sidebar-user">
-        <UserMenu user={user} onLogout={onLogout} />
+        <UserMenu user={user} collapsed={collapsed} onLogout={onLogout} />
       </div>
     </aside>
   );

@@ -1,6 +1,6 @@
 /* Trace list: Semi DatePicker range control overrides. */
 .trace-filter-date.semi-datepicker {
-  height: 42px;
+  height: 36px;
   width: 100%;
 }
 .trace-filter-date .semi-datepicker-range-input {
@@ -9,8 +9,8 @@
   border: 1px solid var(--border-control);
   border-radius: 7px;
   display: flex;
-  height: 42px;
-  min-height: 42px;
+  height: 36px;
+  min-height: 36px;
   padding: 0;
   transition:
     border-color 140ms ease,
@@ -65,6 +65,10 @@
   height: 100%;
   line-height: 20px;
   padding: 0 4px;
+}
+.trace-filter-date .semi-input-suffix,
+.trace-filter-date .semi-input-suffix .semi-icon {
+  color: var(--text-secondary) !important;
 }
 [data-theme="light"] .trace-filter-date .semi-datepicker-range-input {
   background: var(--surface-control);

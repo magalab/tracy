@@ -3,6 +3,7 @@ import type {
   CreatedAPIKey,
   DashboardMetrics,
   Page,
+  Span,
   TraceDetails,
   User,
   Workspace,
@@ -57,6 +58,7 @@ export function listTraces(
   workspaceID: string,
   options: {
     cursor?: string;
+    logID?: string;
     status?: string;
     kind?: string;
     startTime?: string;
@@ -65,6 +67,7 @@ export function listTraces(
 ) {
   const params = new URLSearchParams({ limit: "50" });
   if (options.cursor) params.set("cursor", options.cursor);
+  if (options.logID) params.set("log_id", options.logID);
   if (options.status) params.set("status", options.status);
   if (options.kind) params.set("kind", options.kind);
   if (options.startTime) params.set("start_time", options.startTime);
@@ -72,22 +75,45 @@ export function listTraces(
   return request<Page>(`/api/v1/traces?${params.toString()}`, token, undefined, workspaceID);
 }
 
-export function getDashboardMetrics(token: string, workspaceID: string) {
-  return request<DashboardMetrics>("/api/v1/dashboard", token, undefined, workspaceID);
+export function getDashboardMetrics(
+  token: string,
+  workspaceID: string,
+  options: { startTime?: string; endTime?: string } = {},
+) {
+  const params = new URLSearchParams();
+  if (options.startTime) params.set("start_time", options.startTime);
+  if (options.endTime) params.set("end_time", options.endTime);
+  const query = params.toString();
+  return request<DashboardMetrics>(
+    `/api/v1/dashboard${query ? `?${query}` : ""}`,
+    token,
+    undefined,
+    workspaceID,
+  );
 }
 
 export async function getTrace(
   id: string,
   token: string,
   workspaceID: string,
-  options: { cursor?: string; limit?: number } = {},
+  options: { cursor?: string; limit?: number; withoutDetail?: boolean } = {},
 ) {
   const params = new URLSearchParams();
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit) params.set("limit", String(options.limit));
+  if (options.withoutDetail) params.set("without_detail", "true");
   const query = params.toString();
   return request<TraceDetails>(
     `/api/v1/traces/${encodeURIComponent(id)}${query ? `?${query}` : ""}`,
+    token,
+    undefined,
+    workspaceID,
+  );
+}
+
+export async function getSpan(traceID: string, spanID: string, token: string, workspaceID: string) {
+  return request<Span>(
+    `/api/v1/traces/${encodeURIComponent(traceID)}/spans/${encodeURIComponent(spanID)}`,
     token,
     undefined,
     workspaceID,

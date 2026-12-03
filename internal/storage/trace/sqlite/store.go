@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -27,8 +28,32 @@ const (
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 func (s *Store) Migrate(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS spans (workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL, parent_span_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, span_kind TEXT NOT NULL DEFAULT '', start_time INTEGER NOT NULL, received_at INTEGER NOT NULL, duration INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '', status_message TEXT NOT NULL DEFAULT '', input TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, attributes_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(workspace_id,trace_id,span_id)); CREATE INDEX IF NOT EXISTS idx_spans_workspace_start ON spans(workspace_id,start_time); CREATE INDEX IF NOT EXISTS idx_spans_workspace_trace ON spans(workspace_id,trace_id); CREATE INDEX IF NOT EXISTS idx_spans_workspace_kind_start ON spans(workspace_id,span_kind,start_time); CREATE TABLE IF NOT EXISTS trace_summaries (workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, start_time INTEGER NOT NULL, end_time INTEGER NOT NULL, span_count INTEGER NOT NULL, status TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, PRIMARY KEY(workspace_id,trace_id)); CREATE INDEX IF NOT EXISTS idx_trace_summaries_workspace_start ON trace_summaries(workspace_id,start_time,trace_id); CREATE INDEX IF NOT EXISTS idx_trace_summaries_workspace_status ON trace_summaries(workspace_id,status,start_time,trace_id);`)
+	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS spans (workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, span_id TEXT NOT NULL, parent_span_id TEXT NOT NULL DEFAULT '', log_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, span_kind TEXT NOT NULL DEFAULT '', start_time INTEGER NOT NULL, received_at INTEGER NOT NULL, duration INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '', status_message TEXT NOT NULL DEFAULT '', input TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, attributes_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(workspace_id,trace_id,span_id)); CREATE INDEX IF NOT EXISTS idx_spans_workspace_start ON spans(workspace_id,start_time); CREATE INDEX IF NOT EXISTS idx_spans_workspace_trace ON spans(workspace_id,trace_id); CREATE INDEX IF NOT EXISTS idx_spans_workspace_kind_start ON spans(workspace_id,span_kind,start_time); CREATE TABLE IF NOT EXISTS trace_summaries (workspace_id TEXT NOT NULL, trace_id TEXT NOT NULL, start_time INTEGER NOT NULL, end_time INTEGER NOT NULL, span_count INTEGER NOT NULL, status TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, PRIMARY KEY(workspace_id,trace_id)); CREATE INDEX IF NOT EXISTS idx_trace_summaries_workspace_start ON trace_summaries(workspace_id,start_time,trace_id); CREATE INDEX IF NOT EXISTS idx_trace_summaries_workspace_status ON trace_summaries(workspace_id,status,start_time,trace_id);`)
 	if err != nil {
+		return err
+	}
+	hasLogID, err := s.hasColumn(ctx, "spans", "log_id")
+	if err != nil {
+		return err
+	}
+	if !hasLogID {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `ALTER TABLE spans ADD COLUMN log_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE spans SET log_id = json_extract(attributes_json, '$."cozeloop.log_id"') WHERE log_id = '' AND json_valid(attributes_json) AND json_type(attributes_json, '$."cozeloop.log_id"') = 'text'`); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if _, err = s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_spans_workspace_log_id ON spans(workspace_id,log_id,trace_id) WHERE log_id != ''`); err != nil {
 		return err
 	}
 	var summaryCount int
@@ -40,6 +65,28 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	return err
 }
+
+func (s *Store) hasColumn(ctx context.Context, table, column string) (bool, error) {
+	rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 func (s *Store) Append(ctx context.Context, spans []domain.Span) error {
 	if len(spans) == 0 {
 		return nil
@@ -49,14 +96,14 @@ func (s *Store) Append(ctx context.Context, spans []domain.Span) error {
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO spans(workspace_id,trace_id,span_id,parent_span_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,trace_id,span_id) DO UPDATE SET parent_span_id=excluded.parent_span_id,name=excluded.name,span_kind=excluded.span_kind,start_time=excluded.start_time,received_at=excluded.received_at,duration=excluded.duration,status=excluded.status,status_message=excluded.status_message,input=excluded.input,output=excluded.output,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,attributes_json=excluded.attributes_json`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO spans(workspace_id,trace_id,span_id,parent_span_id,log_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(workspace_id,trace_id,span_id) DO UPDATE SET parent_span_id=excluded.parent_span_id,log_id=excluded.log_id,name=excluded.name,span_kind=excluded.span_kind,start_time=excluded.start_time,received_at=excluded.received_at,duration=excluded.duration,status=excluded.status,status_message=excluded.status_message,input=excluded.input,output=excluded.output,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,attributes_json=excluded.attributes_json`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, sp := range spans {
 		attrs, _ := json.Marshal(sp.Attributes)
-		if _, err = stmt.ExecContext(ctx, sp.WorkspaceID, sp.TraceID, sp.SpanID, sp.ParentSpanID, sp.Name, sp.Kind, sp.StartTime.UTC().UnixMicro(), sp.ReceivedAt.UTC().UnixMicro(), sp.Duration.Nanoseconds(), sp.Status, sp.StatusMessage, sp.Input, sp.Output, sp.InputTokens, sp.OutputTokens, string(attrs)); err != nil {
+		if _, err = stmt.ExecContext(ctx, sp.WorkspaceID, sp.TraceID, sp.SpanID, sp.ParentSpanID, sp.LogID, sp.Name, sp.Kind, sp.StartTime.UTC().UnixMicro(), sp.ReceivedAt.UTC().UnixMicro(), sp.Duration.Nanoseconds(), sp.Status, sp.StatusMessage, sp.Input, sp.Output, sp.InputTokens, sp.OutputTokens, string(attrs)); err != nil {
 			return err
 		}
 	}
@@ -80,7 +127,7 @@ func (s *Store) GetTrace(ctx context.Context, workspaceID, traceID string) ([]do
 	if spanCount > maxTraceSpans || payloadBytes > maxTracePayloadSize {
 		return nil, tracestore.ErrTooLarge
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT workspace_id,trace_id,span_id,parent_span_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json FROM spans WHERE workspace_id=? AND trace_id=? ORDER BY start_time,span_id`, workspaceID, traceID)
+	rows, err := s.db.QueryContext(ctx, `SELECT workspace_id,trace_id,span_id,parent_span_id,log_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json FROM spans WHERE workspace_id=? AND trace_id=? ORDER BY start_time,span_id`, workspaceID, traceID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +137,7 @@ func (s *Store) GetTrace(ctx context.Context, workspaceID, traceID string) ([]do
 		var sp domain.Span
 		var start, received, duration int64
 		var attrs string
-		if err = rows.Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.Input, &sp.Output, &sp.InputTokens, &sp.OutputTokens, &attrs); err != nil {
+		if err = rows.Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.LogID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.Input, &sp.Output, &sp.InputTokens, &sp.OutputTokens, &attrs); err != nil {
 			return nil, err
 		}
 		sp.StartTime = time.UnixMicro(start).UTC()
@@ -105,22 +152,27 @@ func (s *Store) GetTrace(ctx context.Context, workspaceID, traceID string) ([]do
 	return result, nil
 }
 
-func (s *Store) GetTracePage(ctx context.Context, workspaceID, traceID, cursor string, limit int) (tracestore.TracePage, error) {
+func (s *Store) GetTracePage(ctx context.Context, workspaceID, traceID string, opts tracestore.TracePageOptions) (tracestore.TracePage, error) {
+	limit := opts.Limit
 	if limit < 1 || limit > 1000 {
 		limit = 100
 	}
 	args := []any{workspaceID, traceID}
 	where := "workspace_id=? AND trace_id=?"
-	if cursor != "" {
-		start, spanID, err := decodeCursor(cursor)
+	if opts.Cursor != "" {
+		start, spanID, err := decodeCursor(opts.Cursor)
 		if err != nil {
-			return tracestore.TracePage{}, fmt.Errorf("invalid cursor: %w", err)
+			return tracestore.TracePage{}, fmt.Errorf("%w: %v", tracestore.ErrInvalidCursor, err)
 		}
 		where += " AND (start_time > ? OR (start_time = ? AND span_id > ?))"
 		args = append(args, start, start, spanID)
 	}
 	args = append(args, limit+1)
-	rows, err := s.db.QueryContext(ctx, `SELECT workspace_id,trace_id,span_id,parent_span_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json FROM spans WHERE `+where+` ORDER BY start_time,span_id LIMIT ?`, args...)
+	query := `SELECT workspace_id,trace_id,span_id,parent_span_id,log_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json FROM spans WHERE ` + where + ` ORDER BY start_time,span_id LIMIT ?`
+	if opts.WithoutDetail {
+		query = `SELECT workspace_id,trace_id,span_id,parent_span_id,log_id,name,span_kind,start_time,received_at,duration,status,status_message,input_tokens,output_tokens FROM spans WHERE ` + where + ` ORDER BY start_time,span_id LIMIT ?`
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return tracestore.TracePage{}, err
 	}
@@ -129,12 +181,18 @@ func (s *Store) GetTracePage(ctx context.Context, workspaceID, traceID, cursor s
 	for rows.Next() {
 		var sp domain.Span
 		var start, received, duration int64
-		var attrs string
-		if err := rows.Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.Input, &sp.Output, &sp.InputTokens, &sp.OutputTokens, &attrs); err != nil {
-			return tracestore.TracePage{}, err
+		if opts.WithoutDetail {
+			if err := rows.Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.LogID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.InputTokens, &sp.OutputTokens); err != nil {
+				return tracestore.TracePage{}, err
+			}
+		} else {
+			var attrs string
+			if err := rows.Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.LogID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.Input, &sp.Output, &sp.InputTokens, &sp.OutputTokens, &attrs); err != nil {
+				return tracestore.TracePage{}, err
+			}
+			_ = json.Unmarshal([]byte(attrs), &sp.Attributes)
 		}
 		sp.StartTime, sp.ReceivedAt, sp.Duration = time.UnixMicro(start).UTC(), time.UnixMicro(received).UTC(), time.Duration(duration)
-		_ = json.Unmarshal([]byte(attrs), &sp.Attributes)
 		page.Spans = append(page.Spans, sp)
 	}
 	if err := rows.Err(); err != nil {
@@ -146,6 +204,24 @@ func (s *Store) GetTracePage(ctx context.Context, workspaceID, traceID, cursor s
 		page.NextCursor = encodeCursor(last.StartTime.UnixMicro(), last.SpanID)
 	}
 	return page, nil
+}
+
+func (s *Store) GetSpan(ctx context.Context, workspaceID, traceID, spanID string) (domain.Span, error) {
+	var sp domain.Span
+	var start, received, duration int64
+	var attrs string
+	err := s.db.QueryRowContext(ctx, `SELECT workspace_id,trace_id,span_id,parent_span_id,log_id,name,span_kind,start_time,received_at,duration,status,status_message,input,output,input_tokens,output_tokens,attributes_json FROM spans WHERE workspace_id=? AND trace_id=? AND span_id=?`, workspaceID, traceID, spanID).Scan(&sp.WorkspaceID, &sp.TraceID, &sp.SpanID, &sp.ParentSpanID, &sp.LogID, &sp.Name, &sp.Kind, &start, &received, &duration, &sp.Status, &sp.StatusMessage, &sp.Input, &sp.Output, &sp.InputTokens, &sp.OutputTokens, &attrs)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Span{}, tracestore.ErrNotFound
+		}
+		return domain.Span{}, err
+	}
+	sp.StartTime = time.UnixMicro(start).UTC()
+	sp.ReceivedAt = time.UnixMicro(received).UTC()
+	sp.Duration = time.Duration(duration)
+	_ = json.Unmarshal([]byte(attrs), &sp.Attributes)
+	return sp, nil
 }
 
 func (s *Store) GetTraceSummary(ctx context.Context, workspaceID, traceID string) (domain.Summary, error) {
@@ -183,6 +259,10 @@ func (s *Store) ListTraces(ctx context.Context, q domain.Query) (domain.Page, er
 		where = append(where, "trace_id = ?")
 		args = append(args, q.TraceID)
 	}
+	if q.LogID != "" {
+		where = append(where, "trace_id IN (SELECT DISTINCT trace_id FROM spans WHERE workspace_id = ? AND log_id != '' AND log_id = ?)")
+		args = append(args, q.WorkspaceID, q.LogID)
+	}
 	if q.StartTime != nil {
 		where = append(where, "start_time >= ?")
 		args = append(args, q.StartTime.UTC().UnixMicro())
@@ -210,7 +290,7 @@ func (s *Store) ListTraces(ctx context.Context, q domain.Query) (domain.Page, er
 	if q.Cursor != "" {
 		start, id, err := decodeCursor(q.Cursor)
 		if err != nil {
-			return domain.Page{}, fmt.Errorf("invalid cursor: %w", err)
+			return domain.Page{}, fmt.Errorf("%w: %v", tracestore.ErrInvalidCursor, err)
 		}
 		where = append(where, "(start_time < ? OR (start_time = ? AND trace_id < ?))")
 		args = append(args, start, start, id)

@@ -1,34 +1,56 @@
 /* Trace Detail: tree/waterfall view controls and waterfall canvas. */
-.detail-view-switch {
+.detail-tree-header {
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
-  gap: 4px;
-  margin: 0 14px 10px;
+  flex: 0 0 auto;
+  justify-content: space-between;
+  margin: 0 12px 6px;
+  padding-bottom: 10px;
+}
+.detail-view-switch {
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  border-radius: 7px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
 }
 .detail-view-switch button {
   background: transparent;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 5px;
-  color: #7f91ac;
+  color: var(--text-secondary);
   cursor: pointer;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  min-height: 0;
-  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
-.detail-view-switch button:hover,
+.detail-view-switch button:hover {
+  color: var(--text-primary);
+}
 .detail-view-switch button.active {
-  background: #162944;
-  border-color: #315b8f;
-  color: #e8f0fb;
+  background: var(--surface-active);
+  color: var(--text-strong);
+}
+[data-theme="light"] .detail-view-switch button.active {
+  background: var(--surface-panel);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  color: var(--text-strong);
 }
 .detail-view-switch button:focus-visible {
-  outline: 2px solid #70a7ff;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .waterfall-scroll {
   min-width: 100%;
   overflow: hidden;
-  padding: 0 10px 16px;
+  padding: 4px 12px 16px;
 }
 .waterfall {
   min-width: 0;
@@ -37,12 +59,13 @@
 .waterfall-header,
 .waterfall-row {
   display: grid;
-  grid-template-columns: minmax(145px, 42%) minmax(0, 1fr);
-  min-height: 35px;
+  grid-template-columns: minmax(160px, 38%) minmax(0, 1fr);
+  min-height: 36px;
 }
 .waterfall-header {
-  color: #8192ab;
+  color: var(--text-muted);
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -55,7 +78,7 @@
 }
 .waterfall-axis,
 .waterfall-track {
-  background-image: linear-gradient(to right, #203653 1px, transparent 1px);
+  background-image: linear-gradient(to right, var(--border-subtle) 1px, transparent 1px);
   background-size: 25% 100%;
   min-width: 0;
   position: relative;
@@ -77,19 +100,21 @@
   transform: translateX(-100%);
 }
 .waterfall-row {
-  border-bottom: 1px solid #13243b;
-  min-height: 42px;
+  border-bottom: 1px solid var(--border-subtle);
+  min-height: 38px;
 }
 .waterfall-row:hover {
-  background: #101f35;
+  background: var(--surface-hover);
 }
 .waterfall-name {
+  color: var(--text-primary);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .waterfall-kind-name {
-  color: #7185a2;
+  color: var(--text-muted);
   flex: 0 0 auto;
   font-size: 9px;
   max-width: 62px;
@@ -99,7 +124,7 @@
   white-space: nowrap;
 }
 .waterfall-kind {
-  background: #64748b;
+  background: #94a3b8;
   border-radius: 50%;
   flex: 0 0 7px;
   height: 7px;
@@ -107,31 +132,35 @@
 }
 .waterfall-kind.llm,
 .waterfall-bar.llm {
-  background-color: #00a8a5;
+  background-color: #38bdf8;
 }
 .waterfall-kind.tool,
 .waterfall-bar.tool {
-  background-color: #2cac75;
+  background-color: #34d399;
 }
 .waterfall-kind.agent,
 .waterfall-bar.agent {
-  background-color: #536dff;
+  background-color: #a78bfa;
+}
+.waterfall-kind.chain,
+.waterfall-bar.chain {
+  background-color: #60a5fa;
 }
 .waterfall-kind.retriever,
 .waterfall-bar.retriever {
-  background-color: #a5bd42;
+  background-color: #fbbf24;
 }
 .waterfall-bar {
-  background: #64748b;
+  background: #94a3b8;
   border: 0;
   border-radius: 4px;
-  box-shadow: inset 0 0 0 1px #ffffff2e;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
   cursor: pointer;
-  height: 13px;
-  min-width: 4px;
+  height: 12px;
   min-height: 0;
+  min-width: 4px;
   position: absolute;
-  top: 14px;
+  top: 13px;
   transition:
     filter 120ms ease,
     box-shadow 120ms ease;
@@ -139,46 +168,25 @@
 .waterfall-bar:hover,
 .waterfall-bar.active {
   box-shadow:
-    0 0 0 2px #dceaff,
-    0 0 10px #70a7ff80;
-  filter: brightness(1.12);
+    0 0 0 2px var(--text-strong),
+    0 0 10px var(--focus-ring);
+  filter: brightness(1.1);
 }
 .waterfall-bar.error {
-  background-color: #df6670;
-  box-shadow: inset 0 0 0 1px #ffd4d7;
+  background-color: #f87171;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 .waterfall-bar:focus-visible {
-  outline: 2px solid #87b5ff;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-[data-theme="light"] .detail-view-switch button {
-  color: #607594;
-}
-[data-theme="light"] .detail-view-switch button:hover,
-[data-theme="light"] .detail-view-switch button.active {
-  background: #eaf2fc;
-  border-color: #a9c8ed;
-  color: var(--accent-strong);
-}
-[data-theme="light"] .waterfall-axis,
-[data-theme="light"] .waterfall-track {
-  background-image: linear-gradient(to right, #cbd8e8 1px, transparent 1px);
-}
-[data-theme="light"] .waterfall-row {
-  border-color: #d7e1ed;
-}
-[data-theme="light"] .waterfall-row:hover {
-  background: #edf3fa;
-}
-[data-theme="light"] .waterfall-kind-name {
-  color: #73839a;
-}
 
-/* Tree keeps the original three-column workbench. */
+/* Tree keeps the three-column workbench with independent scrolling. */
 .detail-workbench.tree-mode {
   display: grid;
-  grid-template-columns: minmax(270px, 31%) minmax(0, 1fr) 210px;
-  min-height: 620px;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(300px, 34%) minmax(0, 1fr) 236px;
+  min-height: 0;
 }
 .tree-mode .detail-inspector {
   display: contents;
@@ -189,16 +197,19 @@
 
 /* Waterfall uses the whole canvas; the inspector is an on-demand overlay. */
 .detail-workbench.waterfall-mode {
-  background: #080f1d;
-  display: block;
-  min-height: 620px;
+  background: var(--page-bg);
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
   position: relative;
 }
 .waterfall-mode .detail-tree-column {
+  background: var(--page-bg);
   border-right: 0;
-  min-height: 620px;
-  padding: 18px 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 0 0;
   width: 100%;
 }
 .waterfall-mode .waterfall-scroll {
@@ -210,10 +221,10 @@
   width: 100%;
 }
 .waterfall-mode .detail-inspector {
-  background: #0d1829;
-  border-left: 1px solid #2a4264;
+  background: var(--surface-panel);
+  border-left: 1px solid var(--border-default);
   bottom: 0;
-  box-shadow: -20px 0 55px #00000045;
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -237,22 +248,23 @@
 }
 .waterfall-mode .detail-inspector-close {
   align-items: center;
-  color: #9eb0ca;
+  color: var(--text-secondary);
   display: inline-flex;
-  height: 34px;
+  height: 32px;
   justify-content: center;
   margin: 10px 12px 0 auto;
-  min-height: 34px;
+  min-height: 32px;
   padding: 0;
   position: relative;
-  width: 34px;
+  width: 32px;
   z-index: 1;
 }
 .waterfall-mode .detail-inspector-close:hover {
-  background: #162944;
-  color: #ffffff;
+  background: var(--surface-hover);
+  color: var(--text-strong);
 }
 .waterfall-mode .detail-content-column {
+  background: var(--surface-panel);
   min-width: 0;
   padding: 8px 22px 20px;
 }
@@ -261,21 +273,6 @@
 }
 .waterfall-mode .detail-content-column > .detail-tabs {
   margin: 0 -22px 24px;
-}
-[data-theme="light"] .detail-workbench.waterfall-mode {
-  background: #f3f6fb;
-}
-[data-theme="light"] .waterfall-mode .detail-inspector {
-  background: #ffffff;
-  border-color: #d1deec;
-  box-shadow: -20px 0 55px #38547a24;
-}
-[data-theme="light"] .waterfall-mode .detail-inspector-close {
-  color: #536987;
-}
-[data-theme="light"] .waterfall-mode .detail-inspector-close:hover {
-  background: #eef4fc;
-  color: var(--accent-strong);
 }
 @media (max-width: 58rem) {
   .detail-workbench.tree-mode {

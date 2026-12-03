@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Tracy API
-  version: 0.2.0
+  version: 0.3.0
   description: Self-hosted LLM and agent trace observability API.
 servers:
   - url: http://localhost:8080
@@ -267,6 +267,104 @@ paths:
           description: Upload accepted.
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /v1/traces:
+    post:
+      operationId: ingestOTLPTraces
+      description: OpenTelemetry OTLP/HTTP trace ingest endpoint supporting application/x-protobuf and application/json (optional gzip Content-Encoding).
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceContext'
+        - $ref: '#/components/parameters/CozeLoopWorkspaceContext'
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              properties:
+                resourceSpans:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        '200':
+          description: OTLP spans accepted into the bounded ingest queue.
+          content:
+            application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          description: Unsupported Content-Type or Content-Encoding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Ingest queue is full.
+  /v1/loop/opentelemetry/v1/traces:
+    post:
+      operationId: ingestCozeLoopOTLPTraces
+      description: CozeLoop-compatible OpenTelemetry OTLP/HTTP trace ingest endpoint supporting application/x-protobuf and application/json (optional gzip Content-Encoding).
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceContext'
+        - $ref: '#/components/parameters/CozeLoopWorkspaceContext'
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              properties:
+                resourceSpans:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        '200':
+          description: OTLP spans accepted into the bounded ingest queue.
+          content:
+            application/x-protobuf:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          description: Unsupported Content-Type or Content-Encoding.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Ingest queue is full.
   /api/v1/traces:
     get:
       operationId: listTraces
@@ -276,6 +374,7 @@ paths:
         - $ref: '#/components/parameters/Kind'
         - $ref: '#/components/parameters/Name'
         - $ref: '#/components/parameters/TraceID'
+        - $ref: '#/components/parameters/LogID'
         - $ref: '#/components/parameters/StartTime'
         - $ref: '#/components/parameters/EndTime'
         - $ref: '#/components/parameters/Limit'
@@ -299,12 +398,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TracePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/traces/{traceID}:
     get:
       operationId: getTrace
-      description: Returns a paginated trace. Use next_cursor to read large traces without loading the entire trace into one response.
+      description: Returns a paginated trace. Use next_cursor to read large traces without loading the entire trace into one response. Pass without_detail=true to omit input, output, and attributes payloads.
       parameters:
         - $ref: '#/components/parameters/WorkspaceContext'
         - $ref: '#/components/parameters/TracePathID'
@@ -314,6 +415,10 @@ paths:
         - name: cursor
           in: query
           schema: { type: string }
+        - name: without_detail
+          in: query
+          description: When true, omits span input, output, and attributes payloads for lightweight tree and waterfall loading.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Trace spans.
@@ -331,10 +436,32 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Span' }
                   next_cursor: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: Trace not found.
+  /api/v1/traces/{traceID}/spans/{spanID}:
+    get:
+      operationId: getSpan
+      description: Returns the full detail of a single span within a trace, including input, output, and attributes.
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceContext'
+        - $ref: '#/components/parameters/TracePathID'
+        - $ref: '#/components/parameters/SpanPathID'
+      responses:
+        '200':
+          description: Full span detail.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Span' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Span not found.
   /api/v1/dashboard:
     get:
       operationId: dashboard
@@ -438,13 +565,28 @@ components:
       required: false
       description: Required for user sessions; API keys use their bound workspace.
       schema: { type: string }
+    CozeLoopWorkspaceContext:
+      name: cozeloop-workspace-id
+      in: header
+      required: false
+      description: Optional CozeLoop-compatible workspace header for OTLP endpoints; if supplied with an API key, it must match the key's bound workspace.
+      schema: { type: string }
     TracePathID:
       name: traceID
       in: path
       required: true
       schema: { type: string }
+    SpanPathID:
+      name: spanID
+      in: path
+      required: true
+      schema: { type: string }
     TraceID:
       name: trace_id
+      in: query
+      schema: { type: string }
+    LogID:
+      name: log_id
       in: query
       schema: { type: string }
     Status:
@@ -545,6 +687,7 @@ components:
         trace_id: { type: string }
         span_id: { type: string }
         parent_span_id: { type: string }
+        log_id: { type: string }
         name: { type: string }
         kind: { type: string }
         start_time: { type: string, format: date-time }

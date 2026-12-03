@@ -1,34 +1,36 @@
 /* Global reset and document-level defaults. */
 :root {
   color-scheme: dark;
-  --page-bg: #080d18;
-  --page-glow: #152748;
-  --surface-panel: #0d1829;
-  --surface-subtle: #101d31;
-  --border-default: #263f62;
-  --surface-control: #101a2d;
-  --border-control: #263753;
-  --border-subtle: #1b2d47;
-  --text-primary: #e8edf7;
-  --text-control: #dce7fb;
-  --text-strong: #dce7f7;
-  --text-secondary: #8195b4;
-  --text-muted: #687994;
-  --text-error: #ff9ba0;
-  --text-on-accent: #eaf2ff;
-  --surface-hover: #162944;
-  --surface-active: #142844;
-  --border-detail: #1a2b44;
-  --accent-surface: #315b8f;
-  --accent-strong: #70a7ff;
-  --focus-ring: #6f9fe426;
-  --text-dim: #7892b6;
-  --surface-table: #0b1321;
-  --surface-table-hover: #132844;
-  --border-table: #1b2d47;
-  --text-table: #c7d4e8;
-  --accent: #70a7ff;
-  --topbar-bg: #0b1220ee;
+  --page-bg: #090a0f;
+  --page-glow: #141d31;
+  --surface-panel: #101218;
+  --surface-subtle: #0d0f14;
+  --border-default: rgba(255, 255, 255, 0.11);
+  --surface-control: #151821;
+  --border-control: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --text-primary: #edf0f5;
+  --text-control: #e2e6ee;
+  --text-strong: #f3f5f8;
+  --text-secondary: #8c95a6;
+  --text-muted: #697283;
+  --text-error: #f87171;
+  --text-on-accent: #f5f8ff;
+  --surface-hover: #1a1e29;
+  --surface-active: #1d2331;
+  --border-detail: rgba(255, 255, 255, 0.07);
+  --accent-surface: #2563eb;
+  --accent-strong: #6ea8ff;
+  --focus-ring: rgba(91, 155, 255, 0.24);
+  --text-dim: #7b8496;
+  --surface-table: #101218;
+  --surface-table-hover: #171b24;
+  --border-table: rgba(255, 255, 255, 0.06);
+  --text-table: #cfd5e2;
+  --accent: #5b9bff;
+  --topbar-bg: rgba(9, 10, 15, 0.86);
+  --surface-popover: #161922;
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55);
   color: var(--text-primary);
   background: var(--page-bg);
   font-family:
@@ -47,7 +49,7 @@
 body {
   margin: 0;
   background:
-    radial-gradient(circle at 80% -20%, var(--page-glow) 0, transparent 38%), var(--page-bg);
+    radial-gradient(circle at 82% -24%, var(--page-glow) 0, transparent 34%), var(--page-bg);
 }
 html,
 body {
@@ -62,7 +64,7 @@ button {
   cursor: pointer;
 }
 :where(.app-shell, .auth-page, .workspace-page) button {
-  min-height: 42px;
+  min-height: 36px;
 }
 :where(.app-shell, .auth-page, .workspace-page) button:active {
   transform: translateY(1px);
@@ -83,32 +85,34 @@ h1 span {
 
 [data-theme="light"] {
   color-scheme: light;
-  --page-bg: #f3f6fb;
-  --page-glow: #dbeafe;
+  --page-bg: #f6f7f9;
+  --page-glow: #e5eefb;
   --surface-panel: #ffffff;
-  --surface-subtle: #f7f9fc;
-  --border-default: #d1deec;
+  --surface-subtle: #fafbfc;
+  --border-default: #dde2eb;
   --surface-control: #ffffff;
-  --border-control: #d5dfec;
-  --border-subtle: #dce5f0;
-  --text-primary: #1c2a3f;
-  --text-control: #243652;
-  --text-strong: #1b2a40;
-  --text-secondary: #607594;
-  --text-muted: #657792;
-  --text-error: #b04450;
+  --border-control: #d8dee9;
+  --border-subtle: #e7ebf2;
+  --text-primary: #141924;
+  --text-control: #1f2735;
+  --text-strong: #0f141e;
+  --text-secondary: #626d7f;
+  --text-muted: #848e9f;
+  --text-error: #dc2626;
   --text-on-accent: #ffffff;
-  --surface-hover: #eaf2fc;
-  --surface-active: #eaf2fc;
-  --border-detail: #dce5f0;
-  --accent-surface: #4f88d1;
-  --accent-strong: #3158ae;
-  --focus-ring: #6f91c226;
-  --text-dim: #657792;
+  --surface-hover: #f1f4f9;
+  --surface-active: #edf3fc;
+  --border-detail: #e5eaf1;
+  --accent-surface: #2563eb;
+  --accent-strong: #1d4ed8;
+  --focus-ring: rgba(37, 99, 235, 0.16);
+  --text-dim: #717c8e;
   --surface-table: #ffffff;
-  --surface-table-hover: #eaf2fc;
-  --border-table: #dce5f0;
-  --text-table: #405674;
-  --accent: #6c95cf;
-  --topbar-bg: #ffffffee;
+  --surface-table-hover: #f5f8fc;
+  --border-table: #eaedf3;
+  --text-table: #374151;
+  --accent: #2563eb;
+  --topbar-bg: rgba(255, 255, 255, 0.88);
+  --surface-popover: #ffffff;
+  --shadow-popover: 0 14px 36px rgba(15, 23, 42, 0.12);
 }

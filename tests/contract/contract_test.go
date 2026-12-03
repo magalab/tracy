@@ -2,6 +2,8 @@ package contract
 
 import (
 	"bytes"
+	"compress/gzip"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +12,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	collectorv1 "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
+	resourcev1 "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracev1 "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestHTTPContract(t *testing.T) {
@@ -56,7 +64,7 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("wrong method status=%d content-type=%q", wrongResp.StatusCode, wrongResp.Header.Get("Content-Type"))
 	}
 	_ = wrongResp.Body.Close()
-	body, _ := json.Marshal(map[string]any{"spans": []any{map[string]any{"trace_id": "contract-trace", "span_id": "contract-span", "name": "contract", "kind": "test", "start_time": "2026-01-01T00:00:00Z", "duration": 1000}}})
+	body, _ := json.Marshal(map[string]any{"spans": []any{map[string]any{"trace_id": "contract-trace", "span_id": "contract-span", "log_id": "contract-log-native", "name": "contract", "kind": "test", "start_time": "2026-01-01T00:00:00Z", "duration": 1000, "input": "hello-input", "output": "hello-output", "attributes": map[string]any{"k": "v"}}}})
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/ingest", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -76,7 +84,7 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("unauthenticated status=%d", res.StatusCode)
 	}
 	_ = res.Body.Close()
-	cozeBody, _ := json.Marshal(map[string]any{"spans": []any{map[string]any{"started_at_micros": 1767225600000000, "duration_micros": 1, "trace_id": "contract-coze", "span_id": "contract-coze-span", "span_name": "compat", "span_type": "custom"}}})
+	cozeBody, _ := json.Marshal(map[string]any{"spans": []any{map[string]any{"started_at_micros": 1767225600000000, "duration_micros": 1, "log_id": "contract-log-coze", "trace_id": "contract-coze", "span_id": "contract-coze-span", "span_name": "compat", "span_type": "custom"}}})
 	cozeReq, _ := http.NewRequest(http.MethodPost, base+"/v1/loop/traces/ingest", bytes.NewReader(cozeBody))
 	cozeReq.Header.Set("Authorization", "Bearer "+key)
 	cozeReq.Header.Set("Content-Type", "application/json")
@@ -167,6 +175,221 @@ func TestHTTPContract(t *testing.T) {
 		t.Fatalf("second trace page status=%d", secondResp.StatusCode)
 	}
 	_ = secondResp.Body.Close()
+
+	// Verify log_id filtering (native and CozeLoop ingest).
+	for _, tc := range []struct {
+		logID   string
+		traceID string
+	}{
+		{logID: "contract-log-native", traceID: "contract-trace"},
+		{logID: "contract-log-coze", traceID: "contract-coze"},
+	} {
+		logReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces?log_id="+url.QueryEscape(tc.logID), nil)
+		logReq.Header.Set("Authorization", "Bearer "+key)
+		logResp, requestErr := http.DefaultClient.Do(logReq)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		if logResp.StatusCode != http.StatusOK {
+			t.Fatalf("log_id=%s status=%d", tc.logID, logResp.StatusCode)
+		}
+		var logPage struct {
+			Items []struct {
+				TraceID string `json:"trace_id"`
+			} `json:"items"`
+		}
+		if err := json.NewDecoder(logResp.Body).Decode(&logPage); err != nil {
+			t.Fatal(err)
+		}
+		_ = logResp.Body.Close()
+		if len(logPage.Items) != 1 || logPage.Items[0].TraceID != tc.traceID {
+			t.Fatalf("log_id=%s returned items=%+v", tc.logID, logPage.Items)
+		}
+	}
+
+	// Verify without_detail=true omits large span payloads while preserving metadata.
+	liteReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces/contract-trace?without_detail=true", nil)
+	liteReq.Header.Set("Authorization", "Bearer "+key)
+	liteResp, err := http.DefaultClient.Do(liteReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if liteResp.StatusCode != http.StatusOK {
+		t.Fatalf("without_detail status=%d", liteResp.StatusCode)
+	}
+	var liteTrace struct {
+		Spans []map[string]any `json:"spans"`
+	}
+	if err := json.NewDecoder(liteResp.Body).Decode(&liteTrace); err != nil {
+		t.Fatal(err)
+	}
+	_ = liteResp.Body.Close()
+	if len(liteTrace.Spans) != 1 {
+		t.Fatalf("without_detail spans=%+v", liteTrace.Spans)
+	}
+	if liteTrace.Spans[0]["log_id"] != "contract-log-native" {
+		t.Fatalf("without_detail missing log_id: %+v", liteTrace.Spans[0])
+	}
+	for _, field := range []string{"input", "output", "attributes"} {
+		if _, present := liteTrace.Spans[0][field]; present {
+			t.Fatalf("without_detail should omit %s: %+v", field, liteTrace.Spans[0])
+		}
+	}
+
+	// Verify invalid cursor returns 400 rather than 500.
+	badCursorReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces/contract-trace?cursor=not-a-valid-cursor", nil)
+	badCursorReq.Header.Set("Authorization", "Bearer "+key)
+	badCursorResp, err := http.DefaultClient.Do(badCursorReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if badCursorResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid trace cursor status=%d", badCursorResp.StatusCode)
+	}
+	_ = badCursorResp.Body.Close()
+
+	// Verify GET /api/v1/traces/{traceID}/spans/{spanID} contract.
+	unauthSpanResp, err := http.DefaultClient.Get(base + "/api/v1/traces/contract-trace/spans/contract-span")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unauthSpanResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated get span status=%d", unauthSpanResp.StatusCode)
+	}
+	_ = unauthSpanResp.Body.Close()
+
+	spanReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces/contract-trace/spans/contract-span", nil)
+	spanReq.Header.Set("Authorization", "Bearer "+key)
+	spanResp, err := http.DefaultClient.Do(spanReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spanResp.StatusCode != http.StatusOK {
+		t.Fatalf("get span status=%d", spanResp.StatusCode)
+	}
+	var fullSpan map[string]any
+	if err := json.NewDecoder(spanResp.Body).Decode(&fullSpan); err != nil {
+		t.Fatal(err)
+	}
+	_ = spanResp.Body.Close()
+	if fullSpan["input"] != "hello-input" || fullSpan["output"] != "hello-output" || fullSpan["log_id"] != "contract-log-native" {
+		t.Fatalf("unexpected get span payload: %+v", fullSpan)
+	}
+
+	missingSpanReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces/contract-trace/spans/does-not-exist", nil)
+	missingSpanReq.Header.Set("Authorization", "Bearer "+key)
+	missingSpanResp, err := http.DefaultClient.Do(missingSpanReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missingSpanResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing span status=%d", missingSpanResp.StatusCode)
+	}
+	_ = missingSpanResp.Body.Close()
+
+	// Verify OTLP/HTTP endpoints: POST /v1/traces (gzipped JSON) and POST /v1/loop/opentelemetry/v1/traces (protobuf).
+	unauthOTLP, err := http.Post(base+"/v1/traces", "application/json", strings.NewReader(`{"resourceSpans":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unauthOTLP.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated OTLP status=%d", unauthOTLP.StatusCode)
+	}
+	_ = unauthOTLP.Body.Close()
+
+	otlpJSON := []byte(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"contract-otel"}}]},"scopeSpans":[{"spans":[{"traceId":"aa02030405060708090a0b0c0d0e0f10","spanId":"aa02030405060708","name":"otel-json-chat","kind":"SPAN_KIND_CLIENT","startTimeUnixNano":"1767225600000000000","endTimeUnixNano":"1767225600100000000","attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.usage.input_tokens","value":{"intValue":"7"}},{"key":"gen_ai.usage.output_tokens","value":{"intValue":"9"}},{"key":"gen_ai.prompt","value":{"stringValue":"otel-in"}},{"key":"gen_ai.completion","value":{"stringValue":"otel-out"}}],"status":{"code":"STATUS_CODE_OK"}}]}]}]}`)
+	var gzBuf bytes.Buffer
+	gzWriter := gzip.NewWriter(&gzBuf)
+	_, _ = gzWriter.Write(otlpJSON)
+	_ = gzWriter.Close()
+	otlpJSONReq, _ := http.NewRequest(http.MethodPost, base+"/v1/traces", bytes.NewReader(gzBuf.Bytes()))
+	otlpJSONReq.Header.Set("Authorization", "Bearer "+key)
+	otlpJSONReq.Header.Set("Content-Type", "application/json")
+	otlpJSONReq.Header.Set("Content-Encoding", "gzip")
+	otlpJSONResp, err := http.DefaultClient.Do(otlpJSONReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otlpJSONResp.StatusCode != http.StatusOK {
+		t.Fatalf("OTLP JSON ingest status=%d", otlpJSONResp.StatusCode)
+	}
+	_ = otlpJSONResp.Body.Close()
+
+	pbTraceID, _ := hex.DecodeString("bb02030405060708090a0b0c0d0e0f10")
+	pbSpanID, _ := hex.DecodeString("bb02030405060708")
+	pbPayload, err := proto.Marshal(&collectorv1.ExportTraceServiceRequest{
+		ResourceSpans: []*tracev1.ResourceSpans{{
+			Resource: &resourcev1.Resource{
+				Attributes: []*commonv1.KeyValue{
+					{Key: "service.name", Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: "contract-coze-otel"}}},
+				},
+			},
+			ScopeSpans: []*tracev1.ScopeSpans{{
+				Spans: []*tracev1.Span{{
+					TraceId:           pbTraceID,
+					SpanId:            pbSpanID,
+					Name:              "coze-otel-tool",
+					Kind:              tracev1.Span_SPAN_KIND_INTERNAL,
+					StartTimeUnixNano: 1767225600_000_000_000,
+					EndTimeUnixNano:   1767225600_050_000_000,
+					Attributes: []*commonv1.KeyValue{
+						{Key: "cozeloop.span_type", Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: "tool"}}},
+						{Key: "cozeloop.log_id", Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: "contract-otel-log"}}},
+					},
+					Status: &tracev1.Status{Code: tracev1.Status_STATUS_CODE_OK},
+				}},
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otlpPBReq, _ := http.NewRequest(http.MethodPost, base+"/v1/loop/opentelemetry/v1/traces", bytes.NewReader(pbPayload))
+	otlpPBReq.Header.Set("Authorization", "Bearer "+key)
+	otlpPBReq.Header.Set("Content-Type", "application/x-protobuf")
+	otlpPBResp, err := http.DefaultClient.Do(otlpPBReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otlpPBResp.StatusCode != http.StatusOK || !strings.Contains(otlpPBResp.Header.Get("Content-Type"), "application/x-protobuf") {
+		t.Fatalf("OTLP protobuf ingest status=%d ct=%q", otlpPBResp.StatusCode, otlpPBResp.Header.Get("Content-Type"))
+	}
+	_ = otlpPBResp.Body.Close()
+
+	// Wrong cozeloop-workspace-id header is rejected with 403.
+	badWSReq, _ := http.NewRequest(http.MethodPost, base+"/v1/loop/opentelemetry/v1/traces", bytes.NewReader(pbPayload))
+	badWSReq.Header.Set("Authorization", "Bearer "+key)
+	badWSReq.Header.Set("cozeloop-workspace-id", "workspace-mismatch-does-not-exist")
+	badWSReq.Header.Set("Content-Type", "application/x-protobuf")
+	badWSResp, err := http.DefaultClient.Do(badWSReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if badWSResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("OTLP workspace mismatch status=%d", badWSResp.StatusCode)
+	}
+	_ = badWSResp.Body.Close()
+
+	// Wait for both OTLP traces to become queryable.
+	for _, traceID := range []string{"aa02030405060708090a0b0c0d0e0f10", "bb02030405060708090a0b0c0d0e0f10"} {
+		for attempt := 0; attempt < 40; attempt++ {
+			getReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/traces/"+traceID, nil)
+			getReq.Header.Set("Authorization", "Bearer "+key)
+			getResp, reqErr := http.DefaultClient.Do(getReq)
+			if reqErr != nil {
+				t.Fatal(reqErr)
+			}
+			if getResp.StatusCode == http.StatusOK {
+				_ = getResp.Body.Close()
+				break
+			}
+			_ = getResp.Body.Close()
+			if attempt == 39 {
+				t.Fatalf("OTLP trace %s was not visible after ingest", traceID)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	dashboardReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/dashboard?start_time=2025-12-31T00:00:00Z&end_time=2026-01-02T00:00:00Z", nil)
 	dashboardReq.Header.Set("Authorization", "Bearer "+key)
 	dashboardResp, err := http.DefaultClient.Do(dashboardReq)
