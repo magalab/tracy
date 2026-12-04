@@ -1,7 +1,23 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import type { Span } from "../types";
 import { usePreferences } from "../i18n";
 import { copyToClipboard } from "../utils/clipboard";
+import {
+  JsonHighlighted,
+  PayloadContent,
+  extractStructuredMessages,
+  type PayloadFormatMode,
+} from "./PayloadContent";
 import Button from "@douyinfe/semi-ui/lib/es/button";
 import TabPane from "@douyinfe/semi-ui/lib/es/tabs/TabPane";
 import Tabs from "@douyinfe/semi-ui/lib/es/tabs";
@@ -13,6 +29,7 @@ import IconExpand from "@douyinfe/semi-icons/lib/es/icons/IconExpand";
 import IconTick from "@douyinfe/semi-icons/lib/es/icons/IconTick";
 import "../styles/trace-detail-core.css";
 import "../styles/trace-detail-waterfall.css";
+import "../styles/payload-content.css";
 
 type TraceDetailProps = {
   selectedID: string;
@@ -30,6 +47,49 @@ type TraceDetailProps = {
   onLoadMore: () => void;
   onBack: () => void;
 };
+
+type SpanTreeStructure = {
+  roots: Span[];
+  children: Map<string, Span[]>;
+  collapsibleIDs: string[];
+};
+
+const KEY_SPAN_KINDS = new Set(["llm", "tool", "agent", "retriever"]);
+
+function isKeySpan(span: Span): boolean {
+  return KEY_SPAN_KINDS.has(span.kind.toLowerCase()) || span.status === "error";
+}
+
+function buildSpanTree(spans: Span[], keySpansOnly: boolean): SpanTreeStructure {
+  const byID = new Map(spans.map((span) => [span.span_id, span]));
+  const visible = keySpansOnly ? spans.filter(isKeySpan) : spans;
+  const visibleIDs = new Set(visible.map((span) => span.span_id));
+  const children = new Map<string, Span[]>();
+  const roots: Span[] = [];
+
+  for (const span of visible) {
+    let parentID = span.parent_span_id;
+    const seen = new Set<string>([span.span_id]);
+    while (parentID && !visibleIDs.has(parentID) && !seen.has(parentID)) {
+      seen.add(parentID);
+      parentID = byID.get(parentID)?.parent_span_id;
+    }
+    if (!parentID || !visibleIDs.has(parentID)) {
+      roots.push(span);
+      continue;
+    }
+    const siblings = children.get(parentID) ?? [];
+    siblings.push(span);
+    children.set(parentID, siblings);
+  }
+
+  const collapsibleIDs: string[] = [];
+  for (const [id, kids] of children.entries()) {
+    if (kids.length > 0) collapsibleIDs.push(id);
+  }
+
+  return { roots, children, collapsibleIDs };
+}
 
 function formatDuration(nanoseconds: number) {
   const ms = nanoseconds / 1_000_000;
@@ -210,44 +270,31 @@ function extractStringAttr(attrs: Record<string, unknown>, ...keys: string[]): s
 }
 
 function SpanTree({
-  spans,
+  tree,
   selectedSpanID,
   collapsedIDs,
   onToggleCollapse,
   onSelect,
 }: {
-  spans: Span[];
+  tree: SpanTreeStructure;
   selectedSpanID: string;
   collapsedIDs: Set<string>;
   onToggleCollapse: (id: string) => void;
   onSelect: (id: string) => void;
 }) {
   const { t } = usePreferences();
-  const spanIDs = new Set(spans.map((span) => span.span_id));
-  const children = new Map<string, Span[]>();
-  const roots: Span[] = [];
 
-  for (const span of spans) {
-    if (!span.parent_span_id || !spanIDs.has(span.parent_span_id)) {
-      roots.push(span);
-      continue;
-    }
-    const siblings = children.get(span.parent_span_id) ?? [];
-    siblings.push(span);
-    children.set(span.parent_span_id, siblings);
-  }
-
-  function renderSpan(span: Span, depth: number, isLast: boolean): React.ReactNode {
-    const childSpans = children.get(span.span_id) ?? [];
+  function renderSpan(span: Span, depth: number, isLast: boolean): ReactNode {
+    const childSpans = tree.children.get(span.span_id) ?? [];
     const hasChildren = childSpans.length > 0;
     const isCollapsed = hasChildren && collapsedIDs.has(span.span_id);
     const kind = span.kind || "custom";
     const totalTokens = (span.input_tokens ?? 0) + (span.output_tokens ?? 0);
+    const isDeep = depth >= 6;
     return (
       <div
-        className={`span-tree-node ${depth > 0 ? "nested-node" : "root-node"} ${hasChildren ? "has-children" : ""} ${isLast ? "last-node" : ""}`}
+        className={`span-tree-node ${depth > 0 ? "nested-node" : "root-node"} ${isDeep ? "deep-node" : ""} ${hasChildren ? "has-children" : ""} ${isLast ? "last-node" : ""}`}
         key={span.span_id}
-        style={{ "--tree-depth": depth } as CSSProperties}
       >
         <div className="span-row">
           {hasChildren ? (
@@ -267,7 +314,6 @@ function SpanTree({
             aria-label={span.name}
             className={`span-card ${selectedSpanID === span.span_id ? "active" : ""} ${span.status === "error" ? "is-error" : ""}`}
             onClick={() => onSelect(span.span_id)}
-            title={`${span.name} · ${formatDuration(span.duration)}${totalTokens > 0 ? ` · ${totalTokens.toLocaleString()} tokens` : ""}`}
             type="button"
             tabIndex={0}
           >
@@ -275,7 +321,7 @@ function SpanTree({
               <span className={`span-kind-icon ${kind.toLowerCase()}`} aria-hidden="true">
                 {kindGlyph(kind)}
               </span>
-              <strong>{span.name}</strong>
+              <strong title={span.name.length > 20 ? span.name : undefined}>{span.name}</strong>
               <span className="kind">{kind}</span>
               <span className="span-meta-right">
                 {totalTokens > 0 && (
@@ -296,7 +342,7 @@ function SpanTree({
 
   return (
     <div className="span-tree">
-      {roots.map((span, index) => renderSpan(span, 0, index === roots.length - 1))}
+      {tree.roots.map((span, index) => renderSpan(span, 0, index === tree.roots.length - 1))}
     </div>
   );
 }
@@ -318,15 +364,76 @@ export function TraceDetail({
   const [view, setView] = useState<"tree" | "waterfall">("tree");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [expandedPayload, setExpandedPayload] = useState<"input" | "output" | null>(null);
-  const [jsonMode, setJsonMode] = useState(true);
+  const [payloadMode, setPayloadMode] = useState<PayloadFormatMode>("messages");
   const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
   const [collapsedIDs, setCollapsedIDs] = useState<Set<string>>(() => new Set());
+  const [keySpansOnly, setKeySpansOnly] = useState(false);
+  const [treeWidth, setTreeWidth] = useState<number | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const cleanupResizeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupResizeRef.current?.();
+      cleanupResizeRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     setInspectorOpen(false);
     setSelectedSpanID("");
     setCollapsedIDs(new Set());
+    setKeySpansOnly(false);
   }, [selectedID]);
+
+  useEffect(() => {
+    if (!expandedPayload) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setExpandedPayload(null);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expandedPayload]);
+
+  const startResize = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    const container = workbenchRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    setResizing(true);
+
+    function onMove(moveEvent: PointerEvent) {
+      const maxWidth = Math.min(680, Math.max(320, rect.width * 0.56));
+      const next = Math.round(Math.min(maxWidth, Math.max(240, moveEvent.clientX - rect.left)));
+      setTreeWidth(next);
+    }
+
+    function onUp() {
+      setResizing(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      cleanupResizeRef.current = null;
+    }
+
+    cleanupResizeRef.current?.();
+    cleanupResizeRef.current = onUp;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const handleResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const step = event.shiftKey ? 40 : 16;
+    const delta = event.key === "ArrowLeft" ? -step : step;
+    setTreeWidth((current) => {
+      const base = current ?? 360;
+      return Math.min(680, Math.max(240, base + delta));
+    });
+  }, []);
 
   function toggleCollapse(id: string) {
     setCollapsedIDs((current) => {
@@ -340,6 +447,32 @@ export function TraceDetail({
   useEffect(() => {
     if (!selectedSpanID && selected[0]) setSelectedSpanID(selected[0].span_id);
   }, [selected, selectedSpanID]);
+
+  const hasFilterableMix = useMemo(() => {
+    let keyCount = 0;
+    for (const span of selected) {
+      if (isKeySpan(span)) keyCount++;
+    }
+    return keyCount > 0 && keyCount < selected.length;
+  }, [selected]);
+
+  const fullTree = useMemo(() => buildSpanTree(selected, false), [selected]);
+  const displayedTree = useMemo(
+    () => (keySpansOnly && hasFilterableMix ? buildSpanTree(selected, true) : fullTree),
+    [fullTree, hasFilterableMix, keySpansOnly, selected],
+  );
+
+  const allCollapsed =
+    displayedTree.collapsibleIDs.length > 0 &&
+    displayedTree.collapsibleIDs.every((id) => collapsedIDs.has(id));
+
+  function toggleAllCollapsed() {
+    if (allCollapsed) {
+      setCollapsedIDs(new Set());
+    } else {
+      setCollapsedIDs(new Set(displayedTree.collapsibleIDs));
+    }
+  }
 
   const baseActiveSpan = selected.find((span) => span.span_id === selectedSpanID) ?? selected[0];
   const activeSpanID = baseActiveSpan?.span_id ?? "";
@@ -355,6 +488,75 @@ export function TraceDetail({
       onInspectSpan(activeSpanID);
     }
   }, [activeSpanID, inspectorOpen, onInspectSpan, spanDetailsByID, view]);
+
+  const subtreeStats = useMemo(() => {
+    if (!activeSpan) {
+      return {
+        descendantCount: 0,
+        subtreeInputTokens: 0,
+        subtreeOutputTokens: 0,
+        kindBreakdown: "",
+        subtreeModel: "",
+      };
+    }
+    let descendantCount = 0;
+    let subtreeInputTokens = activeSpan.input_tokens ?? 0;
+    let subtreeOutputTokens = activeSpan.output_tokens ?? 0;
+    const kindCounts = new Map<string, number>();
+    let subtreeModel = "";
+    const visited = new Set<string>([activeSpan.span_id]);
+    const queue = [...(fullTree.children.get(activeSpan.span_id) ?? [])];
+
+    while (queue.length > 0) {
+      const node = queue.shift();
+      if (!node || visited.has(node.span_id)) continue;
+      visited.add(node.span_id);
+      descendantCount++;
+      const detailed = spanDetailsByID[node.span_id] ?? node;
+      subtreeInputTokens += detailed.input_tokens ?? 0;
+      subtreeOutputTokens += detailed.output_tokens ?? 0;
+      const k = (detailed.kind || "custom").toLowerCase();
+      kindCounts.set(k, (kindCounts.get(k) ?? 0) + 1);
+      if (!subtreeModel && detailed.attributes) {
+        subtreeModel = extractStringAttr(
+          detailed.attributes,
+          "llm.model_name",
+          "gen_ai.request.model",
+          "gen_ai.response.model",
+          "model",
+        );
+      }
+      const kids = fullTree.children.get(node.span_id);
+      if (kids) queue.push(...kids);
+    }
+
+    const priorityKinds = ["llm", "tool", "agent", "retriever", "chain"];
+    const breakdownParts: string[] = [];
+    for (const kind of priorityKinds) {
+      const count = kindCounts.get(kind);
+      if (count) breakdownParts.push(`${count} ${kind}`);
+    }
+    for (const [kind, count] of kindCounts.entries()) {
+      if (!priorityKinds.includes(kind)) breakdownParts.push(`${count} ${kind}`);
+    }
+
+    return {
+      descendantCount,
+      subtreeInputTokens,
+      subtreeOutputTokens,
+      kindBreakdown: breakdownParts.slice(0, 3).join(" · "),
+      subtreeModel,
+    };
+  }, [activeSpan, fullTree.children, spanDetailsByID]);
+
+  const hasInputMessages = useMemo(
+    () => !loadingActiveSpanDetail && Boolean(extractStructuredMessages(activeSpan?.input)),
+    [activeSpan?.input, loadingActiveSpanDetail],
+  );
+  const hasOutputMessages = useMemo(
+    () => !loadingActiveSpanDetail && Boolean(extractStructuredMessages(activeSpan?.output)),
+    [activeSpan?.output, loadingActiveSpanDetail],
+  );
 
   if (!selectedID) {
     return (
@@ -387,18 +589,18 @@ export function TraceDetail({
   const runtimeText = loadingActiveSpanDetail
     ? t("loadingSpanDetail")
     : formatJSON(rootRuntime ?? nestedRuntime ?? findSystemRuntime(parsedMetadata));
-  const inputText = loadingActiveSpanDetail
-    ? t("loadingSpanDetail")
-    : jsonMode
-      ? formatPayload(activeSpan?.input)
-      : activeSpan?.input || "—";
-  const outputText = loadingActiveSpanDetail
-    ? t("loadingSpanDetail")
-    : jsonMode
-      ? formatPayload(activeSpan?.output)
-      : activeSpan?.output || "—";
-  const expandedInputText = formatPayload(activeSpan?.input);
-  const expandedOutputText = formatPayload(activeSpan?.output);
+
+  const effectiveInputMode: PayloadFormatMode =
+    payloadMode === "messages" && !hasInputMessages ? "json" : payloadMode;
+  const effectiveOutputMode: PayloadFormatMode =
+    payloadMode === "messages" && !hasOutputMessages ? "json" : payloadMode;
+
+  const formattedInputText = formatPayload(activeSpan?.input);
+  const formattedOutputText = formatPayload(activeSpan?.output);
+  const copyInputText =
+    effectiveInputMode === "raw" ? activeSpan?.input || "—" : formattedInputText;
+  const copyOutputText =
+    effectiveOutputMode === "raw" ? activeSpan?.output || "—" : formattedOutputText;
 
   function selectSpan(id: string) {
     if (selectedSpanID === id && inspectorOpen) {
@@ -424,29 +626,98 @@ export function TraceDetail({
     }
   }
 
+  function renderPayloadModeSwitch(hasMessages: boolean, effectiveMode: PayloadFormatMode) {
+    return (
+      <div className="payload-mode-switch">
+        {hasMessages && (
+          <button
+            className={effectiveMode === "messages" ? "active" : ""}
+            onClick={() => setPayloadMode("messages")}
+            type="button"
+          >
+            {t("messagesView")}
+          </button>
+        )}
+        <button
+          className={effectiveMode === "json" ? "active" : ""}
+          onClick={() => setPayloadMode("json")}
+          type="button"
+        >
+          JSON
+        </button>
+        <button
+          className={effectiveMode === "raw" ? "active" : ""}
+          onClick={() => setPayloadMode("raw")}
+          type="button"
+        >
+          {t("raw")}
+        </button>
+      </div>
+    );
+  }
+
   function renderFactsPanel() {
-    const inputTokens = activeSpan?.input_tokens ?? 0;
-    const outputTokens = activeSpan?.output_tokens ?? 0;
-    const totalTokens = inputTokens + outputTokens;
-    const modelName = extractStringAttr(
+    const directInputTokens = activeSpan?.input_tokens ?? 0;
+    const directOutputTokens = activeSpan?.output_tokens ?? 0;
+    const directTotalTokens = directInputTokens + directOutputTokens;
+    const subtreeTotalTokens = subtreeStats.subtreeInputTokens + subtreeStats.subtreeOutputTokens;
+    const showSubtreeTokens = directTotalTokens === 0 && subtreeTotalTokens > 0;
+    const displayTotalTokens = showSubtreeTokens ? subtreeTotalTokens : directTotalTokens;
+    const displayInputTokens = showSubtreeTokens
+      ? subtreeStats.subtreeInputTokens
+      : directInputTokens;
+    const displayOutputTokens = showSubtreeTokens
+      ? subtreeStats.subtreeOutputTokens
+      : directOutputTokens;
+
+    const directModel = extractStringAttr(
       attributes,
       "llm.model_name",
       "gen_ai.request.model",
       "gen_ai.response.model",
       "model",
     );
+    const modelName = directModel || subtreeStats.subtreeModel;
     const serviceName = extractStringAttr(attributes, "service.name");
+    const durationShare =
+      traceDuration > 0 && activeSpan
+        ? Math.min(100, Math.max(0, (activeSpan.duration / 1_000_000 / traceDuration) * 100))
+        : null;
+
     return (
       <div className="detail-facts-panel">
         <h3>{t("facts")}</h3>
         {renderFactBadges()}
-        {totalTokens > 0 && (
+        {durationShare !== null && selected.length > 1 && (
           <div className="detail-fact-row">
-            <span>{t("tokens")}</span>
-            <b>{totalTokens.toLocaleString()}</b>
+            <span>{t("traceShare")}</span>
+            <b>
+              {durationShare < 0.1 && durationShare > 0 ? "<0.1%" : `${durationShare.toFixed(1)}%`}
+            </b>
+            <div className="detail-fact-bar-track" aria-hidden="true">
+              <div
+                className="detail-fact-bar-fill"
+                style={{ width: `${Math.max(2, durationShare)}%` }}
+              />
+            </div>
+          </div>
+        )}
+        {displayTotalTokens > 0 && (
+          <div className="detail-fact-row">
+            <span>{showSubtreeTokens ? t("subtreeTokens") : t("tokens")}</span>
+            <b>{displayTotalTokens.toLocaleString()}</b>
             <span className="detail-fact-sub">
-              {inputTokens.toLocaleString()} in · {outputTokens.toLocaleString()} out
+              {displayInputTokens.toLocaleString()} in · {displayOutputTokens.toLocaleString()} out
             </span>
+          </div>
+        )}
+        {subtreeStats.descendantCount > 0 && (
+          <div className="detail-fact-row">
+            <span>{t("childSpans")}</span>
+            <b>{subtreeStats.descendantCount}</b>
+            {subtreeStats.kindBreakdown && (
+              <span className="detail-fact-sub">{subtreeStats.kindBreakdown}</span>
+            )}
           </div>
         )}
         {modelName && (
@@ -463,6 +734,7 @@ export function TraceDetail({
             <b title={serviceName}>{serviceName}</b>
           </div>
         )}
+        <div className="detail-fact-divider" />
         <div className="detail-fact-row">
           <span>{t("spanID")}</span>
           <div className="detail-fact-value-row">
@@ -527,6 +799,10 @@ export function TraceDetail({
     );
   }
 
+  const workbenchStyle = treeWidth
+    ? ({ "--tree-col-width": `${treeWidth}px` } as CSSProperties)
+    : undefined;
+
   return (
     <section className="detail-panel">
       <div className="trace-detail-toolbar">
@@ -560,7 +836,11 @@ export function TraceDetail({
           {details?.span_count ?? selected.length} {t("spans")}
         </span>
       </div>
-      <div className={`detail-workbench ${view}-mode ${inspectorOpen ? "inspector-open" : ""}`}>
+      <div
+        className={`detail-workbench ${view}-mode ${inspectorOpen ? "inspector-open" : ""} ${resizing ? "is-resizing" : ""}`}
+        ref={workbenchRef}
+        style={workbenchStyle}
+      >
         <div className="detail-tree-column">
           <div className="detail-tree-header">
             <div className="detail-view-switch">
@@ -579,11 +859,37 @@ export function TraceDetail({
                 {t("waterfallView")}
               </button>
             </div>
+            {view === "tree" && (
+              <div className="detail-tree-tools">
+                {hasFilterableMix && (
+                  <button
+                    aria-pressed={keySpansOnly}
+                    className={`detail-tree-tool-btn ${keySpansOnly ? "active" : ""}`}
+                    onClick={() => setKeySpansOnly((current) => !current)}
+                    type="button"
+                  >
+                    {t("filterKeySpans")}
+                  </button>
+                )}
+                {displayedTree.collapsibleIDs.length > 0 && (
+                  <Tooltip content={allCollapsed ? t("expandAll") : t("collapseAll")}>
+                    <button
+                      aria-label={allCollapsed ? t("expandAll") : t("collapseAll")}
+                      className="detail-tree-tool-btn icon-only"
+                      onClick={toggleAllCollapsed}
+                      type="button"
+                    >
+                      {allCollapsed ? "▸" : "▾"}
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            )}
           </div>
           <div className="detail-tree-scroll">
             {view === "tree" ? (
               <SpanTree
-                spans={selected}
+                tree={displayedTree}
                 selectedSpanID={activeSpan?.span_id ?? ""}
                 collapsedIDs={collapsedIDs}
                 onToggleCollapse={toggleCollapse}
@@ -599,6 +905,15 @@ export function TraceDetail({
             )}
           </div>
         </div>
+        <button
+          aria-label={t("resizeTreePanel")}
+          className="detail-resize-handle"
+          onDoubleClick={() => setTreeWidth(null)}
+          onKeyDown={handleResizeKeyDown}
+          onPointerDown={startResize}
+          title={t("resizeTreePanel")}
+          type="button"
+        />
         <aside className="detail-inspector" aria-label={t("spanDetails")}>
           <Button
             aria-label={t("close")}
@@ -627,6 +942,7 @@ export function TraceDetail({
                   <div className="detail-section-title">
                     <h3>{t("input")}</h3>
                     <div className="payload-actions">
+                      {renderPayloadModeSwitch(hasInputMessages, effectiveInputMode)}
                       <Tooltip content={copiedTarget === "input" ? t("copied") : t("copy")}>
                         <Button
                           aria-label={t("copy")}
@@ -634,19 +950,11 @@ export function TraceDetail({
                             copiedTarget === "input" ? "copy-button copied" : "copy-button"
                           }
                           icon={copiedTarget === "input" ? <IconTick /> : <IconCopy />}
-                          onClick={() => void copyValue("input", inputText)}
+                          onClick={() => void copyValue("input", copyInputText)}
                           theme="borderless"
                           type="tertiary"
                         />
                       </Tooltip>
-                      <Button
-                        className="payload-json-toggle"
-                        onClick={() => setJsonMode((mode) => !mode)}
-                        theme="borderless"
-                        type="tertiary"
-                      >
-                        {jsonMode ? "JSON" : "TEXT"}
-                      </Button>
                       <Tooltip content={t("expand")}>
                         <Button
                           aria-label={t("expand")}
@@ -658,10 +966,18 @@ export function TraceDetail({
                       </Tooltip>
                     </div>
                   </div>
-                  <pre className="detail-json-placeholder">{inputText}</pre>
+                  <PayloadContent
+                    formattedText={formattedInputText}
+                    loading={loadingActiveSpanDetail}
+                    loadingText={t("loadingSpanDetail")}
+                    mode={effectiveInputMode}
+                    rawValue={activeSpan?.input}
+                    scopeKey={`input-${activeSpanID}`}
+                  />
                   <div className="detail-section-title">
                     <h3>{t("output")}</h3>
                     <div className="payload-actions">
+                      {renderPayloadModeSwitch(hasOutputMessages, effectiveOutputMode)}
                       <Tooltip content={copiedTarget === "output" ? t("copied") : t("copy")}>
                         <Button
                           aria-label={t("copy")}
@@ -669,19 +985,11 @@ export function TraceDetail({
                             copiedTarget === "output" ? "copy-button copied" : "copy-button"
                           }
                           icon={copiedTarget === "output" ? <IconTick /> : <IconCopy />}
-                          onClick={() => void copyValue("output", outputText)}
+                          onClick={() => void copyValue("output", copyOutputText)}
                           theme="borderless"
                           type="tertiary"
                         />
                       </Tooltip>
-                      <Button
-                        className="payload-json-toggle"
-                        onClick={() => setJsonMode((mode) => !mode)}
-                        theme="borderless"
-                        type="tertiary"
-                      >
-                        {jsonMode ? "JSON" : "TEXT"}
-                      </Button>
                       <Tooltip content={t("expand")}>
                         <Button
                           aria-label={t("expand")}
@@ -693,7 +1001,14 @@ export function TraceDetail({
                       </Tooltip>
                     </div>
                   </div>
-                  <pre className="detail-json-placeholder">{outputText}</pre>
+                  <PayloadContent
+                    formattedText={formattedOutputText}
+                    loading={loadingActiveSpanDetail}
+                    loadingText={t("loadingSpanDetail")}
+                    mode={effectiveOutputMode}
+                    rawValue={activeSpan?.output}
+                    scopeKey={`output-${activeSpanID}`}
+                  />
                 </div>
               </TabPane>
               <TabPane itemKey="metadata" tab={t("metadata")}>
@@ -702,13 +1017,13 @@ export function TraceDetail({
                     <div className="detail-section-title">
                       <h3>{t("metadata")}</h3>
                     </div>
-                    <pre className="detail-json-placeholder">{metadataText}</pre>
+                    <JsonHighlighted className="detail-json-placeholder" text={metadataText} />
                   </div>
                   <div className="detail-json-card">
                     <div className="detail-section-title">
                       <h3>{t("runtime")}</h3>
                     </div>
-                    <pre className="detail-json-placeholder">{runtimeText}</pre>
+                    <JsonHighlighted className="detail-json-placeholder" text={runtimeText} />
                   </div>
                 </div>
               </TabPane>
@@ -736,6 +1051,10 @@ export function TraceDetail({
             <header>
               <h2>{t(expandedPayload)}</h2>
               <div className="payload-actions">
+                {renderPayloadModeSwitch(
+                  expandedPayload === "input" ? hasInputMessages : hasOutputMessages,
+                  expandedPayload === "input" ? effectiveInputMode : effectiveOutputMode,
+                )}
                 <Tooltip
                   content={copiedTarget === `expanded-${expandedPayload}` ? t("copied") : t("copy")}
                 >
@@ -752,7 +1071,7 @@ export function TraceDetail({
                     onClick={() =>
                       void copyValue(
                         `expanded-${expandedPayload}`,
-                        expandedPayload === "input" ? expandedInputText : expandedOutputText,
+                        expandedPayload === "input" ? copyInputText : copyOutputText,
                       )
                     }
                     theme="borderless"
@@ -768,7 +1087,15 @@ export function TraceDetail({
                 />
               </div>
             </header>
-            <pre>{expandedPayload === "input" ? expandedInputText : expandedOutputText}</pre>
+            <PayloadContent
+              expanded
+              formattedText={expandedPayload === "input" ? formattedInputText : formattedOutputText}
+              loading={loadingActiveSpanDetail}
+              loadingText={t("loadingSpanDetail")}
+              mode={expandedPayload === "input" ? effectiveInputMode : effectiveOutputMode}
+              rawValue={expandedPayload === "input" ? activeSpan?.input : activeSpan?.output}
+              scopeKey={`expanded-${expandedPayload}-${activeSpanID}`}
+            />
           </dialog>
         </div>
       )}

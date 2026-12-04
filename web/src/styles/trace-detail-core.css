@@ -93,18 +93,60 @@
 .detail-workbench {
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: minmax(300px, 34%) minmax(0, 1fr) 236px;
+  grid-template-columns: var(--tree-col-width, clamp(300px, 32%, 440px)) 5px minmax(0, 1fr) 244px;
   min-height: 0;
   overflow: hidden;
 }
+.detail-workbench.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
 .detail-tree-column {
   background: var(--surface-subtle);
-  border-right: 1px solid var(--border-detail);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
   padding: 12px 0 0;
+}
+.detail-resize-handle {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  cursor: col-resize;
+  margin: 0;
+  min-height: 0 !important;
+  padding: 0 !important;
+  position: relative;
+  transform: none !important;
+  width: 5px;
+}
+.detail-resize-handle:hover {
+  filter: none !important;
+}
+.detail-resize-handle::after {
+  background: var(--border-detail);
+  bottom: 0;
+  content: "";
+  left: 2px;
+  position: absolute;
+  top: 0;
+  transition:
+    background-color 140ms ease,
+    width 140ms ease,
+    left 140ms ease;
+  width: 1px;
+}
+.detail-resize-handle:hover::after,
+.detail-workbench.is-resizing .detail-resize-handle::after {
+  background: var(--accent);
+  left: 1px;
+  width: 3px;
+}
+.detail-resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 .detail-tree-scroll {
   flex: 1 1 auto;
@@ -281,6 +323,64 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+.detail-fact-bar-track {
+  background: var(--surface-control);
+  border-radius: 999px;
+  height: 4px;
+  margin-top: 2px;
+  overflow: hidden;
+  width: 100%;
+}
+.detail-fact-bar-fill {
+  background: var(--accent);
+  border-radius: 999px;
+  height: 100%;
+  transition: width 180ms ease;
+}
+.detail-fact-divider {
+  background: var(--border-subtle);
+  height: 1px;
+  margin: 2px 0;
+  width: 100%;
+}
+.payload-mode-switch {
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 2px;
+  padding: 2px;
+}
+.payload-mode-switch button {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 4px;
+  color: var(--text-secondary) !important;
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 500 !important;
+  height: 22px;
+  letter-spacing: 0.02em;
+  min-height: 22px !important;
+  padding: 0 7px !important;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.payload-mode-switch button:hover {
+  color: var(--text-primary) !important;
+  filter: none !important;
+}
+.payload-mode-switch button.active {
+  background: var(--surface-active) !important;
+  color: var(--text-strong) !important;
+}
+[data-theme="light"] .payload-mode-switch button.active {
+  background: var(--surface-panel) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  color: var(--text-strong) !important;
+}
 .detail-facts-summary {
   border-bottom: 1px solid var(--border-detail);
   display: flex;
@@ -338,6 +438,9 @@
   .detail-workbench {
     grid-template-columns: 1fr;
     overflow: visible;
+  }
+  .detail-resize-handle {
+    display: none;
   }
   .detail-tree-column,
   .detail-facts-panel {

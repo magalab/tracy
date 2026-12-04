@@ -1,0 +1,372 @@
+/* Structured LLM messages viewer & lightweight JSON syntax highlighting (dark + light). */
+
+.json-key {
+  color: #7dd3fc;
+}
+.json-string {
+  color: #a7f3d0;
+}
+.json-number {
+  color: #fcd34d;
+}
+.json-boolean {
+  color: #c4b5fd;
+}
+.json-null {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+[data-theme="light"] .json-key {
+  color: #0369a1;
+}
+[data-theme="light"] .json-string {
+  color: #047857;
+}
+[data-theme="light"] .json-number {
+  color: #b45309;
+}
+[data-theme="light"] .json-boolean {
+  color: #6d28d9;
+}
+[data-theme="light"] .json-null {
+  color: #64748b;
+}
+
+.msg-list {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 22px;
+  max-height: min(56vh, 580px);
+  overflow-y: auto;
+  padding: 12px;
+}
+.msg-list.is-expanded {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  flex: 1 1 auto;
+  margin: 0;
+  max-height: none;
+  padding: 20px 24px;
+}
+
+.msg-card {
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.msg-card.role-user {
+  border-left: 2px solid #60a5fa;
+}
+.msg-card.role-assistant {
+  border-left: 2px solid #34d399;
+}
+.msg-card.role-system {
+  border-left: 2px solid #a78bfa;
+}
+.msg-card.role-tool {
+  border-left: 2px solid #fbbf24;
+}
+
+.msg-card-header {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.msg-role-badge {
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  padding: 3px 6px;
+  text-transform: uppercase;
+}
+.msg-role-badge.role-user {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.3);
+  color: #60a5fa;
+}
+.msg-role-badge.role-assistant {
+  background: rgba(16, 185, 129, 0.13);
+  border-color: rgba(16, 185, 129, 0.28);
+  color: #34d399;
+}
+.msg-role-badge.role-system {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.3);
+  color: #a78bfa;
+}
+.msg-role-badge.role-tool {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #fbbf24;
+}
+
+.msg-sender-name {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-card-actions {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-left: auto;
+}
+.msg-collapse-btn {
+  background: transparent !important;
+  border: 1px solid var(--border-control) !important;
+  border-radius: 5px;
+  color: var(--text-secondary) !important;
+  font-size: 11px;
+  font-weight: 500 !important;
+  height: 22px;
+  min-height: 22px !important;
+  padding: 0 8px !important;
+}
+.msg-collapse-btn:hover {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+  filter: none !important;
+}
+.msg-copy-btn {
+  align-items: center;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 5px;
+  color: var(--text-muted) !important;
+  cursor: pointer;
+  display: inline-flex;
+  height: 22px;
+  justify-content: center;
+  min-height: 22px !important;
+  opacity: 0.42;
+  padding: 0 !important;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+  width: 22px;
+}
+.msg-card:hover .msg-copy-btn,
+.msg-copy-btn:focus-visible,
+.msg-copy-btn.copied {
+  opacity: 1;
+}
+.msg-copy-btn:hover {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+  filter: none !important;
+}
+.msg-copy-btn.copied {
+  color: #34d399 !important;
+}
+[data-theme="light"] .msg-copy-btn.copied {
+  color: #059669 !important;
+}
+
+.msg-text-body {
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.msg-thinking {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.msg-thinking-toggle {
+  align-items: center;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  color: var(--text-secondary) !important;
+  cursor: pointer;
+  display: flex;
+  font-size: 11.5px;
+  font-weight: 500 !important;
+  gap: 6px;
+  min-height: 28px !important;
+  padding: 5px 10px !important;
+  text-align: left;
+  transform: none !important;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+  width: 100%;
+}
+.msg-thinking-toggle:hover {
+  background: var(--surface-hover) !important;
+  color: var(--text-primary) !important;
+  filter: none !important;
+}
+.msg-thinking-chevron {
+  color: var(--text-muted);
+  display: inline-flex;
+  font-size: 10px;
+  justify-content: center;
+  width: 10px;
+}
+.msg-thinking-label {
+  font-weight: 500;
+}
+.msg-thinking-meta {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+.msg-thinking-body {
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+  max-height: 280px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 12px 10px;
+  white-space: pre-wrap;
+}
+.msg-text-preview {
+  color: var(--text-secondary);
+}
+.msg-json-body,
+.msg-tool-call-args {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  color: var(--text-control);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-tool-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msg-tool-call {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.msg-tool-call-header {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.msg-tool-call-icon {
+  align-items: center;
+  background: rgba(52, 211, 153, 0.14);
+  border-radius: 4px;
+  color: #34d399;
+  display: inline-flex;
+  flex: 0 0 18px;
+  font-size: 10px;
+  font-weight: 700;
+  height: 18px;
+  justify-content: center;
+  width: 18px;
+}
+.msg-tool-call-name {
+  color: var(--text-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.msg-tool-call-id {
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-tool-call .msg-tool-call-args {
+  background: var(--surface-panel);
+  max-height: 180px;
+}
+
+.payload-expanded-pre {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--text-control);
+  flex: 1 1 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 0;
+  max-height: none;
+  overflow: auto;
+  padding: 20px 24px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+[data-theme="light"] .msg-list {
+  background: var(--surface-subtle);
+  border-color: var(--border-control);
+}
+[data-theme="light"] .msg-card {
+  background: var(--surface-panel);
+  border-color: var(--border-subtle);
+}
+[data-theme="light"] .msg-role-badge.role-user {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+[data-theme="light"] .msg-role-badge.role-assistant {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+[data-theme="light"] .msg-role-badge.role-system {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+[data-theme="light"] .msg-role-badge.role-tool {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #b45309;
+}
+[data-theme="light"] .msg-tool-call-icon {
+  background: #d1fae5;
+  color: #059669;
+}
